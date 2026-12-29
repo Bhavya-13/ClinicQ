@@ -1142,105 +1142,7 @@ function CreateClinicForm({ ownerFetch, onCreated, onCancel }) {
 }
 
 
-function OldCreateClinicForm({ ownerFetch, onCreated, onCancel }) {
-  const [name, setName] = useState('');
-  const [slug, setSlug] = useState('');
-  const [slugTouched, setSlugTouched] = useState(false);
-  const [pin, setPin] = useState('');
-  const [pinConfirm, setPinConfirm] = useState('');
-  const [hour, setHour] = useState(16);
-  const [sessions, setSessions] = useState([]);
-  const [listing, setListing] = useState(EMPTY_LISTING);
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  const handleName = (value) => {
-    setName(value);
-    if (!slugTouched) setSlug(slugify(value));
-  };
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setError('');
-    if (!name.trim()) return setError('Clinic name is required.');
-    if (!SLUG_PATTERN.test(slug) || slug.length < 3 || slug.length > 40)
-      return setError('Link name must be 3–40 lowercase letters, numbers or hyphens (e.g. dr-sharma).');
-    if (!PIN_PATTERN.test(pin)) return setError('PIN must be 6–12 digits.');
-    if (pin !== pinConfirm) return setError('The two PINs do not match.');
-
-    const sessionProblem = validateSessionsClient(sessions);
-    if (sessionProblem) return setError(sessionProblem);
-
-    setSaving(true);
-    try {
-      const res = await ownerFetch('/clinics', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name.trim(), slug, pin, dayResetHour: Number(hour),
-          sessions: sessionsPayload(sessions), ...listing,
-        }),
-      });
-      if (!res) return;
-      const data = await res.json();
-      if (!res.ok) return setError(data.error || 'Could not create the clinic.');
-
-      onCreated(data.clinic);
-    } catch {
-      setError('Could not reach the server.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <form onSubmit={submit} className="cq-owner-card cqo-rise" style={S.card}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '18px' }}>
-        <h2 style={{ fontSize: '18px', fontWeight: '800', color: '#1e3a5f', margin: 0 }}>Add a clinic</h2>
-        <button type="button" style={S.secondary} onClick={onCancel}>Close</button>
-      </div>
-
-      <p style={S.sectionTitle}>Clinic setup</p>
-      <div style={S.grid}>
-        <div>
-          <label style={S.label}>Clinic name</label>
-          <input style={S.input} value={name} maxLength={80} onChange={e => handleName(e.target.value)} placeholder="e.g. Sharma Clinic" />
-        </div>
-        <div>
-          <label style={S.label}>Link name</label>
-          <input
-            style={S.input}
-            value={slug}
-            maxLength={40}
-            onChange={e => { setSlugTouched(true); setSlug(e.target.value.toLowerCase()); }}
-            placeholder="e.g. dr-sharma"
-          />
-          <p style={S.hint}>{window.location.origin}/c/{slug || 'your-link'}/register</p>
-        </div>
-        <div>
-          <label style={S.label}>Staff PIN (6–12 digits)</label>
-          <input style={S.input} type="password" inputMode="numeric" value={pin} onChange={e => setPin(e.target.value)} />
-        </div>
-        <div>
-          <label style={S.label}>Confirm PIN</label>
-          <input style={S.input} type="password" inputMode="numeric" value={pinConfirm} onChange={e => setPinConfirm(e.target.value)} />
-        </div>
-        {sessions.length === 0 && <ResetHourField hour={hour} onChange={setHour} />}
-      </div>
-
-      <SessionsEditor sessions={sessions} onChange={setSessions} />
-
-      <ListingFields values={listing} onChange={setListing} />
-
-      {error && <p style={S.error}>{error}</p>}
-
-      <button type="submit" disabled={saving} style={{ ...S.primary, opacity: saving ? 0.7 : 1 }}>
-        {saving ? 'Creating...' : 'Create clinic'}
-      </button>
-    </form>
-  );
-}
-
-function ClinicCard({ clinic, ownerFetch, onUpdated, index }) {
+function ClinicCard({ clinic, ownerFetch, onUpdated, onDeleted, index }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(clinic.name);
   const [hour, setHour] = useState(clinic.day_reset_hour);
@@ -1251,6 +1153,32 @@ function ClinicCard({ clinic, ownerFetch, onUpdated, index }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState('');
+
+  // Delete (danger zone)
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteText, setDeleteText] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [deleting, setDeleting] = useState(false);
+
+  const removeClinic = async () => {
+    if (deleteText.trim() !== clinic.slug) return setDeleteError(`Type ${clinic.slug} to confirm.`);
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      const res = await ownerFetch(`/clinics/${clinic.id}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ confirmSlug: deleteText.trim() }),
+      });
+      if (!res) return;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return setDeleteError(data.error || 'Could not delete the clinic.');
+      onDeleted(clinic.id, clinic.name);
+    } catch {
+      setDeleteError('Could not reach the server.');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const base = `${window.location.origin}/c/${clinic.slug}`;
   const links = [
@@ -1438,6 +1366,61 @@ function ClinicCard({ clinic, ownerFetch, onUpdated, index }) {
               {saving ? 'Saving...' : 'Save changes'}
             </button>
             <button style={S.secondary} onClick={() => setEditing(false)}>Cancel</button>
+          </div>
+
+          {/* ── Danger zone ── */}
+          <div style={{ marginTop: '22px', border: '1.5px solid #ffd5d5', background: '#fff8f8', borderRadius: '16px', padding: '16px' }}>
+            <p style={{ margin: '0 0 6px', fontSize: '14px', fontWeight: 800, color: '#c0392b' }}>Danger zone</p>
+
+            {clinic.slug === 'demo' ? (
+              <p style={{ margin: 0, fontSize: '13px', color: '#8a5a5a', lineHeight: 1.5 }}>
+                The demo clinic is used by old links, so it can't be deleted. Untick "Clinic is active" above to turn it off instead.
+              </p>
+            ) : !confirmingDelete ? (
+              <>
+                <p style={{ margin: '0 0 12px', fontSize: '13px', color: '#8a5a5a', lineHeight: 1.5 }}>
+                  Deleting removes this clinic, its sessions and all its tokens for good, and its links stop working straight away.
+                  If it might come back, untick "Clinic is active" instead.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { setConfirmingDelete(true); setDeleteText(''); setDeleteError(''); }}
+                  style={{ background: 'white', color: '#c0392b', border: '2px solid #ffc9c9', borderRadius: '12px', padding: '10px 16px', fontSize: '14px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}
+                >
+                  Delete this clinic…
+                </button>
+              </>
+            ) : (
+              <>
+                <p style={{ margin: '0 0 10px', fontSize: '13px', color: '#8a5a5a', lineHeight: 1.5 }}>
+                  Type <strong style={{ color: '#c0392b' }}>{clinic.slug}</strong> to confirm. This can't be undone.
+                </p>
+                <input
+                  style={{ ...S.input, marginBottom: '10px', maxWidth: '320px' }}
+                  value={deleteText}
+                  onChange={e => setDeleteText(e.target.value)}
+                  placeholder={clinic.slug}
+                  autoComplete="off"
+                  autoFocus
+                />
+                {deleteError && <p style={S.error}>{deleteError}</p>}
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={removeClinic}
+                    disabled={deleting || deleteText.trim() !== clinic.slug}
+                    style={{
+                      background: deleteText.trim() === clinic.slug ? 'linear-gradient(135deg,#c0392b,#e74c3c)' : '#f3d6d6',
+                      color: 'white', border: 'none', borderRadius: '12px', padding: '11px 18px', fontSize: '14px', fontWeight: 800,
+                      cursor: deleting || deleteText.trim() !== clinic.slug ? 'not-allowed' : 'pointer', fontFamily: 'inherit',
+                    }}
+                  >
+                    {deleting ? 'Deleting...' : 'Delete forever'}
+                  </button>
+                  <button type="button" style={S.secondary} onClick={() => setConfirmingDelete(false)}>Keep clinic</button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1670,6 +1653,10 @@ export default function Owner() {
             key={clinic.id}
             clinic={clinic}
             index={i}
+            onDeleted={(id, deletedName) => {
+              setClinics(prev => prev.filter(c => c.id !== id));
+              setNotice(`"${deletedName}" was deleted.`);
+            }}
             ownerFetch={ownerFetch}
             onUpdated={(updated, msg) => {
               setClinics(prev => prev.map(c => (c.id === updated.id ? updated : c)));

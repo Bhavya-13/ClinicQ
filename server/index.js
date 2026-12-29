@@ -283,6 +283,37 @@ ownerRouter.patch('/clinics/:id', requireOwner, async (req, res) => {
   }
 });
 
+// Delete a clinic for good. The owner must send the clinic's link name to confirm.
+ownerRouter.delete('/clinics/:id', requireOwner, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid clinic' });
+
+    const existing = await db.getClinicForOwner(id);
+    if (!existing) return res.status(404).json({ error: 'Clinic not found' });
+
+    if (existing.slug === DEFAULT_CLINIC_SLUG) {
+      return res.status(400).json({ error: "The demo clinic is used by old links and can't be deleted. Turn it off instead." });
+    }
+    if (String(req.body?.confirmSlug || '').trim() !== existing.slug) {
+      return res.status(400).json({ error: `Type "${existing.slug}" exactly to confirm.` });
+    }
+
+    // Open pages of this clinic refresh (and find it gone), then lose their live connection
+    io.to(roomFor(id)).emit('clinic-updated');
+    io.in(roomFor(id)).disconnectSockets(true);
+
+    await db.deleteClinic(id);
+    res.json({ success: true });
+  } catch (err) {
+    console.error('❌ DELETE /api/owner/clinics/:id error:', err);
+    if (err.code === '23503') {
+      return res.status(409).json({ error: 'Another table still points at this clinic, so it could not be deleted. Nothing was removed from the clinic itself.' });
+    }
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 app.use('/api/owner', ownerRouter);
 
 // ── Public clinic search (homepage) — only active clinics that chose to be listed ──
@@ -359,6 +390,16 @@ clinicRouter.get('/capacity', async (req, res) => {
 });
 
 // ── Staff login ─────────────────────────────────────────────────────
+// Live queue summary for the register page (now serving, waiting, likely next token)
+clinicRouter.get('/queue/summary', async (req, res) => {
+  try {
+    res.json(await db.getQueueSummary(req.clinic));
+  } catch (err) {
+    console.error('❌ queue/summary error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 clinicRouter.post('/admin/login', (req, res) => {
   const key = `${req.ip}:${req.clinic.id}`;
   const minsLocked = clinicLoginLimiter.minutesLocked(key);

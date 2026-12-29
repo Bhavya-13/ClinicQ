@@ -744,6 +744,69 @@ async function findActivePatientByName(clinic, name, numPatients) {
   ) || null;
 }
 
+// Removes a clinic and everything that belongs to it, for good.
+// Children are deleted first so this works whatever the foreign keys are.
+async function deleteClinic(clinicId) {
+  for (const table of ['patients', 'queues', 'clinic_sessions']) {
+    const { error } = await supabase.from(table).delete().eq('clinic_id', clinicId);
+    if (error) throw error;
+  }
+  const { data, error } = await supabase
+    .from('clinics')
+    .delete()
+    .eq('id', clinicId)
+    .select('id')
+    .maybeSingle();
+  if (error) throw error;
+  return !!data;
+}
+
+// A quick public summary of the live queue, for the register page
+async function getQueueSummary(clinic) {
+  const { queue, status } = await getQueueContext(clinic);
+  const base = {
+    sessionName: status.active?.name ?? null,
+    bookingOpen: !!status.bookingOpen && !clinic.is_paused,
+  };
+  if (!queue) {
+    return { ...base, hasQueue: false, nowServing: null, waitingTokens: 0, waitingPeople: 0, nextToken: 1, waitMin: 0 };
+  }
+
+  const { data, error } = await supabase
+    .from('patients')
+    .select('token_number, status, num_patients')
+    .eq('queue_id', queue.id);
+  if (error) throw error;
+
+  let nowServing = null;
+  let waitingTokens = 0;
+  let waitingPeople = 0;
+  let peopleAhead = 0;
+  let lastIssued = 0;
+
+  for (const p of data) {
+    lastIssued = Math.max(lastIssued, p.token_number || 0);
+    if (p.status === 'called') nowServing = p.token_number;
+    if (p.status === 'waiting') {
+      waitingTokens += 1;
+      waitingPeople += p.num_patients;
+    }
+    if (p.status === 'waiting' || p.status === 'called') peopleAhead += p.num_patients;
+  }
+
+  const avg = (await getAvgMinutesPerPerson(clinic.id)) ?? FALLBACK_MINS_PER_PERSON;
+
+  return {
+    ...base,
+    hasQueue: true,
+    nowServing,
+    waitingTokens,
+    waitingPeople,
+    nextToken: lastIssued + 1, // approximate: someone else may register at the same moment
+    waitMin: Math.round(peopleAhead * avg),
+  };
+}
+
 module.exports = {
   GRACE_PERIOD_SECONDS,
   getClinicBySlug,
@@ -761,6 +824,8 @@ module.exports = {
   getCapacity,
   assertRoomForOnline,
   setQueueLimit,
+  getQueueSummary,
+  deleteClinic,
   registerPatient,
   getFullQueueDisplay,
   getRecentlySkipped,

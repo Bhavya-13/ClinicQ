@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useClinic } from '../clinic';
+import QueueSnapshot from '../components/QueueSnapshot';
 
 // Why booking is closed → icon and heading (the sentence itself comes from the server)
 const CLOSED_COPY = {
@@ -225,6 +226,7 @@ export default function Register() {
               </div>
             )}
 
+            <QueueSnapshot />
             <form onSubmit={handleSubmit}>
 
               <div style={{ marginBottom: '22px' }}>
