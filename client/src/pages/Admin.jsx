@@ -8,7 +8,7 @@ const C = {
 };
 
 const ADMIN_CSS = `
-  .cqa-page { min-height: 100vh; background: #f0f4f8; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #1a2433; padding: 24px; box-sizing: border-box; }
+  .cqa-page { min-height: 100vh; background: #f0f4f8; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #1a2433; padding: 24px; box-sizing: border-box; overflow-x: hidden; }
   .cqa-page * { box-sizing: border-box; }
   .cqa-wrap { max-width: 1200px; margin: 0 auto; }
   .cqa-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
@@ -20,6 +20,18 @@ const ADMIN_CSS = `
   .cqa-walkrow { display: flex; gap: 10px; flex-wrap: wrap; }
   .cqa-scroll { max-height: 440px; overflow-y: auto; padding-right: 2px; }
   .cqa-btn:active:not(:disabled) { transform: scale(0.98); }
+  .cqa-top > .cqa-headinfo { min-width: 0; max-width: 100%; }
+  .cqa-h1 { overflow-wrap: anywhere; }
+  .cqa-card h2 { min-width: 0; overflow-wrap: anywhere; }
+  .cqa-servebtns { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+  .cqa-servebtns > * { flex: 1 1 160px; min-width: 0; }
+  .cqa-short { display: none; }
+  .cqa-limitrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .cqa-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .cqa-tags:empty { display: none; }
+  .cqa-row > * { min-width: 0; }
+  .cqa-nextchip { flex-shrink: 0; }
+  .cqa-up-item > * { min-width: 0; }
   @media (max-width: 900px) {
     .cqa-page { padding: 14px 12px 28px; }
     .cqa-main { display: flex; flex-direction: column; gap: 14px; }
@@ -36,6 +48,48 @@ const ADMIN_CSS = `
     .cqa-serving { flex-direction: column; text-align: center; gap: 12px; }
     .cqa-scroll { max-height: 420px; }
     .cqa-h1 { font-size: 22px !important; }
+  }
+  @media (max-width: 480px) {
+    .cqa-page { padding: 12px 12px 24px; }
+    .cqa-main { gap: 12px; }
+    .cqa-top { gap: 12px; margin-bottom: 12px; }
+    .cqa-top > .cqa-headinfo { width: 100%; }
+    .cqa-h1 { font-size: 20px !important; line-height: 1.2; }
+    .cqa-chips { gap: 6px; margin-top: 8px; }
+    .cqa-chips > span { font-size: 12px !important; padding: 4px 10px !important; max-width: 100%; }
+    .cqa-actions { gap: 6px; }
+    .cqa-actions > * { min-width: 0; font-size: 13px !important; padding-left: 6px !important; padding-right: 6px !important; gap: 5px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cqa-card { padding: 14px !important; border-radius: 16px !important; }
+    .cqa-card h2 { font-size: 14.5px !important; }
+    .cqa-notice { padding: 10px 12px !important; gap: 10px !important; border-radius: 12px !important; }
+    .cqa-notice p { font-size: 13.5px !important; overflow-wrap: anywhere; }
+    .cqa-serving { align-items: center; margin-bottom: 14px; }
+    .cqa-bigtoken { font-size: 42px !important; min-width: 104px !important; padding: 12px 16px !important; max-width: 100%; }
+    .cqa-servename { font-size: 19px !important; }
+    .cqa-mainbtn { min-height: 56px !important; font-size: 15.5px !important; }
+    .cqa-servebtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .cqa-servebtns > * { padding-left: 8px !important; padding-right: 8px !important; font-size: 14px !important; }
+    .cqa-servebtns > :only-child { grid-column: 1 / -1; }
+    .cqa-long { display: none; }
+    .cqa-short { display: inline; }
+    .cqa-nextup { flex-direction: column; align-items: flex-start !important; }
+    .cqa-nextup > span:last-child { text-align: left !important; overflow-wrap: anywhere; }
+    .cqa-walkrow { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; }
+    .cqa-walkrow > .cqa-walkname { grid-column: 1 / -1; width: 100%; }
+    .cqa-walkrow > * { min-width: 0; }
+    .cqa-limitrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .cqa-limitrow > * { width: 100% !important; min-width: 0; }
+    .cqa-row { gap: 10px !important; padding: 10px !important; }
+    .cqa-tile { min-width: 46px !important; height: 46px !important; font-size: 16px !important; border-radius: 12px !important; padding: 0 8px !important; }
+    .cqa-rowname { font-size: 14.5px !important; }
+    .cqa-nextchip { padding: 4px 9px !important; font-size: 11.5px !important; }
+    .cqa-up-item { padding: 10px !important; }
+    .cqa-up-item > span { max-width: 100%; }
+    .cqa-qrimg { width: 160px !important; height: 160px !important; }
+  }
+  @media (max-width: 340px) {
+    .cqa-servebtns { grid-template-columns: 1fr; }
+    .cqa-actions > * { font-size: 12px !important; }
   }
 `;
 
@@ -60,7 +114,7 @@ const cardStyle = {
 
 function Card({ title, subtitle, right, className, children, style }) {
   return (
-    <section className={className} style={{ ...cardStyle, ...style }}>
+    <section className={`cqa-card${className ? ` ${className}` : ''}`} style={{ ...cardStyle, ...style }}>
       {(title || right) && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: subtitle ? '4px' : '14px' }}>
           <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: C.navy }}>{title}</h2>
@@ -126,16 +180,16 @@ function Notice({ tone = 'amber', children, onClose }) {
   };
   const l = looks[tone];
   return (
-    <div style={{
+    <div className="cqa-notice" style={{
       display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px',
       background: l.bg, border: `1.5px solid ${l.border}`, borderRadius: '14px', padding: '12px 16px', marginBottom: '14px',
     }}>
-      <p style={{ margin: 0, color: l.fg, fontWeight: 600, fontSize: '14px', lineHeight: 1.5 }}>{children}</p>
+      <p style={{ margin: 0, color: l.fg, fontWeight: 600, fontSize: '14px', lineHeight: 1.5, minWidth: 0, flex: 1 }}>{children}</p>
       {onClose && (
         <button
           onClick={onClose}
           aria-label="Dismiss"
-          style={{ background: 'none', border: 'none', color: l.fg, fontSize: '16px', fontWeight: 700, cursor: 'pointer', padding: 0, lineHeight: 1 }}
+          style={{ background: 'none', border: 'none', color: l.fg, fontSize: '16px', fontWeight: 700, cursor: 'pointer', padding: 0, lineHeight: 1, minWidth: '44px', minHeight: '44px', margin: '-12px -12px -12px 0', flexShrink: 0 }}
         >
           ✕
         </button>
@@ -156,7 +210,7 @@ function formatTime(iso) {
 }
 
 // "Coming by 5:30 PM" for a waiting patient who said when they can reach the clinic
-function ArrivalChip({ patient, now }) {
+function ArrivalChip({ patient, now, style }) {
   if (!patient.arrival_by) return null;
   const at = new Date(patient.arrival_by);
   if (isNaN(at.getTime())) return null;
@@ -167,7 +221,7 @@ function ArrivalChip({ patient, now }) {
   const passed = at.getTime() <= now;
 
   return (
-    <Chip tone={passed ? 'green' : 'amber'} style={{ marginTop: '6px', padding: '3px 10px', fontSize: '12px' }}>
+    <Chip tone={passed ? 'green' : 'amber'} style={{ marginTop: '6px', padding: '3px 10px', fontSize: '12px', maxWidth: '100%', ...style }}>
       {passed ? `Said they'd be here by ${time}` : `Coming by ${time}`}
     </Chip>
   );
@@ -182,7 +236,7 @@ function TokenTile({ number, tone = 'light', rejoined = false }) {
   };
   const l = looks[tone] || looks.light;
   return (
-    <div style={{
+    <div className="cqa-tile" style={{
       minWidth: '54px', height: '54px', padding: '0 10px', borderRadius: '14px', background: l.bg, color: l.fg,
       display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: '19px',
       flexShrink: 0, fontVariantNumeric: 'tabular-nums',
@@ -197,22 +251,26 @@ function QueueRow({ p, index, now }) {
   const first = index === 0;
   const rejoined = p.checkin_status === 'rejoined';
   return (
-    <div style={{
+    <div className="cqa-row" style={{
       display: 'flex', alignItems: 'center', gap: '12px', padding: '11px 12px', borderRadius: '14px',
       background: first ? '#f0f7ff' : rejoined ? '#fff8f0' : '#fafbfd',
       border: `1.5px solid ${first ? C.blue : rejoined ? '#f0c9a0' : C.line}`,
     }}>
       <TokenTile number={p.token_number} tone={first ? 'navy' : 'light'} rejoined={rejoined} />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <p style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: C.ink, wordBreak: 'break-word' }}>{formatNames(p.names)}</p>
+        <p className="cqa-rowname" style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: C.ink, wordBreak: 'break-word' }}>{formatNames(p.names)}</p>
         <p style={{ margin: '2px 0 0', fontSize: '12.5px', color: C.mute }}>
           {p.num_patients === 1 ? '1 person' : `Group of ${p.num_patients}`} · joined {formatTime(p.created_at)}
           {rejoined && <span style={{ color: '#e67e22' }}> · back after skip</span>}
         </p>
-        {p.booked_ahead && <Chip tone="blue" style={{ marginTop: '6px', fontSize: '11.5px', padding: '3px 10px' }}>📅 Booked ahead</Chip>}
-        <ArrivalChip patient={p} now={now} />
+        {(p.booked_ahead || p.arrival_by) && (
+          <div className="cqa-tags" style={{ marginTop: '6px' }}>
+            {p.booked_ahead && <Chip tone="blue" style={{ fontSize: '11.5px', padding: '3px 10px' }}>📅 Booked ahead</Chip>}
+            <ArrivalChip patient={p} now={now} style={{ marginTop: 0 }} />
+          </div>
+        )}
       </div>
-      {first && <Chip tone="navy">Next</Chip>}
+      {first && <span className="cqa-nextchip"><Chip tone="navy" style={{ whiteSpace: 'nowrap' }}>Next</Chip></span>}
     </div>
   );
 }
@@ -593,7 +651,7 @@ export default function Admin() {
 
         {/* ── Header ── */}
         <header className="cqa-top">
-          <div style={{ minWidth: 0 }}>
+          <div className="cqa-headinfo">
             <p style={{ margin: '0 0 4px', fontSize: '11px', fontWeight: 800, letterSpacing: '3px', color: '#b3bcc7', textTransform: 'uppercase' }}>
               Clinic<span style={{ color: C.blue }}>Q</span> · Staff
             </p>
@@ -617,13 +675,13 @@ export default function Admin() {
               disabled={pauseLoading}
               style={btn(isPaused ? 'warn' : 'ghost', pauseLoading)}
             >
-              {isPaused ? '▶ Resume' : '⏸ Pause'}
+              <span aria-hidden="true">{isPaused ? '▶' : '⏸'}</span>{isPaused ? 'Resume' : 'Pause'}
             </button>
             <a className="cqa-btn" href={`/c/${slug}/display`} target="_blank" rel="noreferrer" style={btn('outline')}>
-              📺 Display
+              <span aria-hidden="true">📺</span>Display
             </a>
             <button className="cqa-btn" onClick={() => lockDashboard()} style={btn('ghost')}>
-              🔒 Lock
+              <span aria-hidden="true">🔒</span>Lock
             </button>
           </div>
         </header>
@@ -660,7 +718,7 @@ export default function Admin() {
             >
               {calledPatient ? (
                 <div className="cqa-serving">
-                  <div style={{
+                  <div className="cqa-bigtoken" style={{
                     minWidth: '116px', padding: '14px 18px', borderRadius: '18px', textAlign: 'center',
                     background: 'linear-gradient(150deg,#1e3a5f,#2d6a9f)', color: 'white',
                     boxShadow: '0 10px 24px rgba(30,58,95,0.25)', fontSize: '50px', fontWeight: 900, lineHeight: 1,
@@ -671,8 +729,8 @@ export default function Admin() {
                       <span style={{ fontSize: '22px', marginLeft: '4px', opacity: 0.8 }}>R</span>
                     )}
                   </div>
-                  <div style={{ minWidth: 0 }}>
-                    <p style={{ margin: '0 0 2px', fontSize: '22px', fontWeight: 800, color: C.ink, wordBreak: 'break-word' }}>
+                  <div style={{ minWidth: 0, maxWidth: '100%' }}>
+                    <p className="cqa-servename" style={{ margin: '0 0 2px', fontSize: '22px', fontWeight: 800, color: C.ink, wordBreak: 'break-word' }}>
                       {formatNames(calledPatient.names)}
                     </p>
                     <p style={{ margin: '0 0 8px', fontSize: '13.5px', color: C.mute }}>
@@ -698,7 +756,7 @@ export default function Admin() {
               )}
 
               <button
-                className="cqa-btn"
+                className="cqa-btn cqa-mainbtn"
                 onClick={handleAction}
                 disabled={mainDisabled}
                 style={{
@@ -711,30 +769,30 @@ export default function Admin() {
               </button>
 
               {calledPatient && (
-                <div style={{ display: 'flex', gap: '10px', marginTop: '10px', flexWrap: 'wrap' }}>
+                <div className="cqa-servebtns">
                   {!confirmed && (
                     <button
                       className="cqa-btn"
                       onClick={handleManualCheckin}
                       disabled={loading}
-                      style={{ ...btn('okOutline', loading), flex: '1 1 160px' }}
+                      style={btn('okOutline', loading)}
                     >
-                      ✓ Confirm check-in
+                      ✓ <span className="cqa-long">Confirm check-in</span><span className="cqa-short">Check in</span>
                     </button>
                   )}
                   <button
                     className="cqa-btn"
                     onClick={handleSkip}
                     disabled={loading}
-                    style={{ ...btn('danger', loading), flex: '1 1 160px' }}
+                    style={btn('danger', loading)}
                   >
-                    Skip this patient
+                    <span className="cqa-long">Skip this patient</span><span className="cqa-short">Skip</span>
                   </button>
                 </div>
               )}
 
               {waitingQueue.length > 0 && (
-                <div style={{
+                <div className="cqa-nextup" style={{
                   marginTop: '14px', padding: '10px 14px', borderRadius: '12px', background: '#f7f9fc',
                   display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px',
                 }}>
@@ -780,6 +838,7 @@ export default function Admin() {
               <form onSubmit={handleWalkIn}>
                 <div className="cqa-walkrow">
                   <input
+                    className="cqa-walkname"
                     style={{ ...inputStyle, flex: '1 1 160px', minWidth: 0 }}
                     value={walkName}
                     maxLength={60}
@@ -833,13 +892,13 @@ export default function Admin() {
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {upcoming.items.map(item => (
-                      <div key={`${item.sessionId}|${item.date}`} style={{
+                      <div key={`${item.sessionId}|${item.date}`} className="cqa-up-item" style={{
                         display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap',
                         padding: '10px 12px', borderRadius: '14px', background: '#f5f8fc', border: `1.5px solid ${C.line}`,
                       }}>
                         <div style={{ minWidth: 0 }}>
                           <p style={{ margin: 0, fontSize: '14px', fontWeight: 800, color: C.navy }}>{item.label}</p>
-                          <p style={{ margin: '2px 0 0', fontSize: '12px', color: C.mute }}>{item.startText} · booking opens {item.bookingOpensText}</p>
+                          <p style={{ margin: '2px 0 0', fontSize: '12px', color: C.mute, overflowWrap: 'anywhere' }}>{item.startText} · booking opens {item.bookingOpensText}</p>
                         </div>
                         <Chip tone={item.full ? 'red' : 'blue'}>
                           {item.bookedTokens} token{item.bookedTokens === 1 ? '' : 's'} ({item.bookedPeople} {item.bookedPeople === 1 ? 'person' : 'people'}){item.full ? ' · full' : ''}
@@ -873,7 +932,7 @@ export default function Admin() {
                   {' '}Walk-ins don't count towards the limit.
                 </p>
 
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <div className="cqa-limitrow">
                   <button className="cqa-btn" onClick={() => saveLimit(capacity.limit + 5)} disabled={limitSaving} style={btn('outline', limitSaving)}>
                     +5
                   </button>
@@ -897,7 +956,7 @@ export default function Admin() {
                   <button
                     onClick={() => saveLimit(null)}
                     disabled={limitSaving}
-                    style={{ marginTop: '12px', background: 'none', border: 'none', color: C.mute, fontSize: '13px', fontWeight: 600, textDecoration: 'underline', cursor: 'pointer', padding: '4px 0' }}
+                    style={{ marginTop: '8px', background: 'none', border: 'none', color: C.mute, fontSize: '13px', fontWeight: 600, textDecoration: 'underline', cursor: 'pointer', padding: '4px 0', minHeight: '44px', fontFamily: 'inherit', textAlign: 'left' }}
                   >
                     Back to the usual limit ({capacity.defaultLimit})
                   </button>
@@ -915,7 +974,7 @@ export default function Admin() {
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {skippedList.map(p => (
-                    <div key={p.id} style={{
+                    <div key={p.id} className="cqa-row" style={{
                       display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px', borderRadius: '14px',
                       background: '#fff7f7', border: '1.5px solid #ffdede',
                     }}>
@@ -926,7 +985,7 @@ export default function Admin() {
                           {p.num_patients === 1 ? '1 person' : `Group of ${p.num_patients}`}
                         </p>
                       </div>
-                      <Chip tone="red">No-show</Chip>
+                      <span className="cqa-nextchip"><Chip tone="red" style={{ whiteSpace: 'nowrap' }}>No-show</Chip></span>
                     </div>
                   ))}
                 </div>
@@ -937,12 +996,13 @@ export default function Admin() {
             <Card className="cqa-qr" title="Scan to join the queue" style={{ textAlign: 'center' }}>
               {qrCode ? (
                 <img
+                  className="cqa-qrimg"
                   src={qrCode}
                   alt="QR code to join the queue"
                   style={{ width: '170px', height: '170px', maxWidth: '100%', borderRadius: '12px', border: `1px solid ${C.line}` }}
                 />
               ) : (
-                <div style={{ width: '170px', height: '170px', maxWidth: '100%', background: '#f0f4f8', borderRadius: '12px', margin: '0 auto' }} />
+                <div className="cqa-qrimg" style={{ width: '170px', height: '170px', maxWidth: '100%', background: '#f0f4f8', borderRadius: '12px', margin: '0 auto' }} />
               )}
               <p style={{ margin: '12px 0 0', fontSize: '12.5px', color: C.soft }}>Display this at the clinic entrance</p>
             </Card>

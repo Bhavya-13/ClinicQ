@@ -27,11 +27,11 @@ const SESSION_FIELDS =
   'id, slot, name, start_time, end_time, booking_opens_before_min, booking_closes_before_end_min, closed_days, closing_warning, max_online_people, max_advance_people';
 
 const CLINIC_ADMIN_FIELDS =
-  'id, slug, name, doctor_name, specialty, area, city, address, timings, is_listed, day_reset_hour, is_active, is_paused, created_at, advance_booking, advance_opens_at';
+  'id, slug, name, doctor_name, specialty, area, city, address, timings, is_listed, day_reset_hour, is_active, is_paused, created_at, advance_booking, advance_opens_at, maps_url';
 
 // What anyone may see about a listed clinic on the public homepage
 const CLINIC_LISTING_FIELDS =
-  'slug, name, doctor_name, specialty, area, city, address, timings, is_paused';
+  'slug, name, doctor_name, specialty, area, city, address, timings, is_paused, maps_url';
 
 // A clinic together with its sessions, in one request
 const WITH_SESSIONS = `*, sessions:clinic_sessions(${SESSION_FIELDS})`;

@@ -105,15 +105,37 @@ const LISTING_FIELDS = {
   city:       { column: 'city',        label: 'City',        max: 40 },
   address:    { column: 'address',     label: 'Address',     max: 200 },
   timings:    { column: 'timings',     label: 'Timings',     max: 120 },
+  mapsUrl:    { column: 'maps_url',    label: 'Google Maps link', max: 500, validate: isGoogleMapsLink,
+                message: 'Please paste a Google Maps link (open the clinic in Google Maps → Share → Copy link)' },
 };
+
+// True only for https Google Maps links (maps.app.goo.gl, goo.gl/maps, maps.google.*, google.*/maps)
+function isGoogleMapsLink(url) {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  let u;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return false;
+  const host = u.hostname.toLowerCase();
+  const path = u.pathname;
+  if (host === 'maps.app.goo.gl') return path.length > 1;
+  if (host === 'goo.gl') return /^\/maps(\/|$)/.test(path);
+  if (/^maps\.google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)) return true;
+  if (/^(www\.)?google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)) return /^\/maps(\/|@|$)/.test(path);
+  return false;
+}
 
 // Reads optional listing fields from a request body. Empty text clears a field.
 function readListingFields(body) {
   const fields = {};
-  for (const [key, { column, label, max }] of Object.entries(LISTING_FIELDS)) {
+  for (const [key, { column, label, max, validate, message }] of Object.entries(LISTING_FIELDS)) {
     if (body[key] === undefined) continue;
     const value = String(body[key] ?? '').trim();
     if (value.length > max) return { error: `${label} is too long (max ${max} characters)` };
+    if (value && validate && !validate(value)) return { error: message || `${label} is not valid` };
     fields[column] = value || null;
   }
   if (body.isListed !== undefined) fields.is_listed = body.isListed === true;
@@ -404,6 +426,7 @@ clinicRouter.get('/info', (req, res) => {
     name: c.name,
     isPaused: c.is_paused,
     dayResetHour: c.day_reset_hour,
+    mapsUrl: c.maps_url || null,
     schedule: schedule.publicStatus(req.schedule),
   });
 });

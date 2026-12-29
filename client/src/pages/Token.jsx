@@ -37,6 +37,25 @@ function TopBar({ clinicName }) {
   );
 }
 
+// True only for https Google Maps links (same check as the server)
+function isGoogleMapsLink(url) {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  let u;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return false;
+  const host = u.hostname.toLowerCase();
+  const path = u.pathname;
+  if (host === 'maps.app.goo.gl') return path.length > 1;
+  if (host === 'goo.gl') return /^\/maps(\/|$)/.test(path);
+  if (/^maps\.google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)) return true;
+  if (/^(www\.)?google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)) return /^\/maps(\/|@|$)/.test(path);
+  return false;
+}
+
 export default function Token() {
   const { slug, clinic, api, socket } = useClinic();
   const { accessToken } = useParams();
@@ -594,6 +613,23 @@ export default function Token() {
               </div>
             )}
           </div>
+        )}
+
+        {/* Directions to the clinic (owner's Google Maps link) */}
+        {(isWaiting || isCalled || !!upcoming) && isGoogleMapsLink(clinic.mapsUrl) && (
+          <a
+            href={clinic.mapsUrl.trim()}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', minHeight: '50px',
+              marginBottom: '16px', padding: '12px 16px', borderRadius: '14px', border: '2px solid #dbeafe',
+              background: 'white', color: '#2d6a9f', fontSize: '15px', fontWeight: '700', textDecoration: 'none',
+              boxSizing: 'border-box', boxShadow: '0 4px 14px rgba(0,0,0,0.05)',
+            }}
+          >
+            📍 Directions to the clinic
+          </a>
         )}
 
         {/* The live queue belongs to the current session, so leftover and booked-ahead tokens don't show it */}

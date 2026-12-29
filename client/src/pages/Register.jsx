@@ -79,6 +79,25 @@ function DayPicker({ choice, onChoose, todayAvailable, todayLabel, items, itemKe
   );
 }
 
+// True only for https Google Maps links (same check as the server)
+function isGoogleMapsLink(url) {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  let u;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return false;
+  const host = u.hostname.toLowerCase();
+  const path = u.pathname;
+  if (host === 'maps.app.goo.gl') return path.length > 1;
+  if (host === 'goo.gl') return /^\/maps(\/|$)/.test(path);
+  if (/^maps\.google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)) return true;
+  if (/^(www\.)?google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)) return /^\/maps(\/|@|$)/.test(path);
+  return false;
+}
+
 export default function Register() {
   const { slug, clinic, api, socket } = useClinic();
   const [numPatients, setNumPatients] = useState(1);
@@ -296,6 +315,19 @@ export default function Register() {
           <p style={{ color: '#2d6a9f', fontSize: '15px', fontWeight: '700', margin: '0 0 4px' }}>
             {clinic.name}
           </p>
+          {isGoogleMapsLink(clinic.mapsUrl) && (
+            <a
+              href={clinic.mapsUrl.trim()}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: '5px', minHeight: '36px', padding: '6px 10px', margin: '0 0 4px',
+                color: '#2d6a9f', fontSize: '13px', fontWeight: '700', textDecoration: 'underline', textUnderlineOffset: '3px',
+              }}
+            >
+              📍 Get directions
+            </a>
+          )}
           <p style={{ color: '#9aa5b1', fontSize: '13px', margin: 0 }}>
             Get your token in seconds — no app needed
           </p>

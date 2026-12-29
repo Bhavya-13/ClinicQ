@@ -14,9 +14,37 @@ const LISTING_INPUTS = [
   { key: 'city', column: 'city', label: 'City', max: 40, placeholder: 'e.g. Nagpur' },
   { key: 'address', column: 'address', label: 'Address', max: 200, placeholder: 'Street, landmark' },
   { key: 'timings', column: 'timings', label: 'Timings', max: 120, placeholder: 'e.g. Mon–Sat, 10 AM–1 PM & 6–9 PM' },
+  { key: 'mapsUrl', column: 'maps_url', label: 'Google Maps link', max: 500, placeholder: 'https://maps.app.goo.gl/…', hint: 'Open the clinic in Google Maps → Share → Copy link', type: 'url' },
 ];
 
-const EMPTY_LISTING = { doctorName: '', specialty: '', area: '', city: '', address: '', timings: '', isListed: false };
+const EMPTY_LISTING = { doctorName: '', specialty: '', area: '', city: '', address: '', timings: '', mapsUrl: '', isListed: false };
+
+const MAPS_LINK_MESSAGE = 'Please paste a Google Maps link (open the clinic in Google Maps → Share → Copy link)';
+
+// True only for https Google Maps links (same check as the server)
+function isGoogleMapsLink(url) {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  let u;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return false;
+  const host = u.hostname.toLowerCase();
+  const path = u.pathname;
+  if (host === 'maps.app.goo.gl') return path.length > 1;
+  if (host === 'goo.gl') return /^\/maps(\/|$)/.test(path);
+  if (/^maps\.google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)) return true;
+  if (/^(www\.)?google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)) return /^\/maps(\/|@|$)/.test(path);
+  return false;
+}
+
+// Empty is fine (clears the link); anything else must be a Google Maps link
+function mapsLinkProblem(value) {
+  const v = (value || '').trim();
+  return v && !isGoogleMapsLink(v) ? MAPS_LINK_MESSAGE : '';
+}
 
 function listingFromClinic(clinic) {
   const values = { isListed: clinic.is_listed === true };
@@ -497,18 +525,42 @@ function ListingFields({ values, onChange }) {
     <>
       <p style={S.sectionTitle}>Public listing (shown on the ClinicQ homepage)</p>
       <div style={S.grid}>
-        {LISTING_INPUTS.map(({ key, label, max, placeholder }) => (
-          <div key={key}>
-            <label style={S.label}>{label}</label>
-            <input
-              style={S.input}
-              value={values[key]}
-              maxLength={max}
-              placeholder={placeholder}
-              onChange={e => onChange({ ...values, [key]: e.target.value })}
-            />
-          </div>
-        ))}
+        {LISTING_INPUTS.map(({ key, label, max, placeholder, hint, type }) => {
+          const value = values[key] || '';
+          const isMaps = key === 'mapsUrl';
+          const mapsOk = isMaps && isGoogleMapsLink(value.trim());
+          return (
+            <div key={key} style={{ minWidth: 0 }}>
+              <label style={{ ...S.label, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' }}>
+                <span>{label}</span>
+                {isMaps && mapsOk && (
+                  <a
+                    href={value.trim()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontSize: '12px', fontWeight: 700, color: '#2d6a9f', textDecoration: 'none', textTransform: 'none', letterSpacing: 0 }}
+                  >
+                    Check link ↗
+                  </a>
+                )}
+              </label>
+              <input
+                style={S.input}
+                type={type || 'text'}
+                inputMode={type === 'url' ? 'url' : undefined}
+                value={value}
+                maxLength={max}
+                placeholder={placeholder}
+                onChange={e => onChange({ ...values, [key]: e.target.value })}
+              />
+              {isMaps && value.trim() && !mapsOk ? (
+                <p style={{ ...S.hint, color: '#c0392b' }}>This doesn't look like a Google Maps link.</p>
+              ) : (
+                hint && <p style={S.hint}>{hint}</p>
+              )}
+            </div>
+          );
+        })}
       </div>
       <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', color: '#444', marginBottom: '14px', cursor: 'pointer' }}>
         <input type="checkbox" checked={values.isListed} onChange={e => onChange({ ...values, isListed: e.target.checked })} />
@@ -993,6 +1045,14 @@ function ClinicPreview({ name, listing, sessions }) {
           <p style={{ margin: 0, fontSize: '13px', fontWeight: 600, color: placeLine ? '#5a6472' : '#d3d9e1' }}>📍 {placeLine || 'Area, City'}</p>
           {listing.address && <p style={{ margin: 0, fontSize: '12.5px', color: '#a8b1bd', paddingLeft: '22px' }}>{listing.address}</p>}
           <p style={{ margin: 0, fontSize: '13px', fontWeight: 600, color: listing.timings ? '#5a6472' : '#d3d9e1' }}>🕒 {listing.timings || 'Timings'}</p>
+          {listing.mapsUrl && listing.mapsUrl.trim() && (
+            <span style={{
+              alignSelf: 'flex-start', marginTop: '6px', display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
+              borderRadius: '999px', border: '1.5px solid #dbeafe', color: '#2d6a9f', fontSize: '12.5px', fontWeight: 700, background: 'white',
+            }}>
+              📍 Directions
+            </span>
+          )}
         </div>
 
         <div style={{
@@ -1042,13 +1102,16 @@ function CreateClinicForm({ ownerFetch, onCreated, onCancel }) {
     const sessionProblem = validateSessionsClient(sessions);
     if (sessionProblem) return setError(sessionProblem);
 
+    const mapsProblem = mapsLinkProblem(listing.mapsUrl);
+    if (mapsProblem) return setError(mapsProblem);
+
     setSaving(true);
     try {
       const res = await ownerFetch('/clinics', {
         method: 'POST',
         body: JSON.stringify({
           name: name.trim(), slug, pin, dayResetHour: Number(hour),
-          sessions: sessionsPayload(sessions), ...listing,
+          sessions: sessionsPayload(sessions), ...listing, mapsUrl: (listing.mapsUrl || '').trim(),
           advanceBooking: sessions.length > 0 && advance.enabled, advanceOpensAt: advance.opensAt,
         }),
       });
@@ -1318,6 +1381,9 @@ function ClinicCard({ clinic, ownerFetch, onUpdated, onDeleted, index }) {
     const sessionProblem = validateSessionsClient(sessions);
     if (sessionProblem) return setError(sessionProblem);
 
+    const mapsProblem = mapsLinkProblem(listing.mapsUrl);
+    if (mapsProblem) return setError(mapsProblem);
+
     const updates = {};
     if (name.trim() !== clinic.name) updates.name = name.trim();
     if (Number(hour) !== clinic.day_reset_hour) updates.dayResetHour = Number(hour);
@@ -1335,7 +1401,7 @@ function ClinicCard({ clinic, ownerFetch, onUpdated, onDeleted, index }) {
 
     // Only send listing fields that actually changed
     LISTING_INPUTS.forEach(({ key, column }) => {
-      if (listing[key].trim() !== (clinic[column] || '')) updates[key] = listing[key].trim();
+      if ((listing[key] || '').trim() !== (clinic[column] || '')) updates[key] = (listing[key] || '').trim();
     });
     if (listing.isListed !== clinic.is_listed) updates.isListed = listing.isListed;
 
@@ -1412,6 +1478,7 @@ function ClinicCard({ clinic, ownerFetch, onUpdated, onDeleted, index }) {
         {chip(statusText, statusTone.bg, statusTone.fg)}
         {clinic.is_active ? chip('Active', '#e8f8f5', '#00875f') : chip('Turned off', '#f0f0f0', '#888')}
         {clinic.is_listed ? chip('Listed in search', '#e8f2ff', '#2d6a9f') : chip('Not listed', '#f4f4f4', '#999')}
+        {clinic.maps_url ? chip('📍 Map link added', '#e8f8f5', '#00875f') : chip('No map link', '#f4f4f4', '#999')}
         {clinic.advance_booking && hasSessions && chip(`📅 Next-day booking on · opens ${formatTime(clinic.advance_opens_at)}`, '#eef2ff', '#3f51b5')}
       </div>
 

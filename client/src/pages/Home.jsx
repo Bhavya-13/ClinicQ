@@ -8,7 +8,29 @@ const ACTIVE_TOKEN_KEY = 'cq_active_token'; // saved by the token page
 // Optional: set VITE_CONTACT_EMAIL (in Vercel) to show a "Talk to us" button for clinics
 const CONTACT_EMAIL = import.meta.env.VITE_CONTACT_EMAIL || '';
 
+// True only for https Google Maps links (same check as the server)
+function isGoogleMapsLink(url) {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  let u;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return false;
+  const host = u.hostname.toLowerCase();
+  const path = u.pathname;
+  if (host === 'maps.app.goo.gl') return path.length > 1;
+  if (host === 'goo.gl') return /^\/maps(\/|$)/.test(path);
+  if (/^maps\.google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)) return true;
+  if (/^(www\.)?google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)) return /^\/maps(\/|@|$)/.test(path);
+  return false;
+}
+
 const HOME_CSS = `
+  .cqh-dir { display: inline-flex; align-items: center; justify-content: center; gap: 6px; align-self: flex-start; margin-top: 6px; min-height: 40px; padding: 8px 14px; border-radius: 12px; border: 2px solid #dbeafe; background: white; color: #2d6a9f; font-size: 13.5px; font-weight: 700; text-decoration: none; transition: background .15s ease, border-color .15s ease; max-width: 100%; }
+  .cqh-dir:hover { background: #f0f7ff; border-color: #b9d4f1; }
+  @media (max-width: 480px) { .cqh-dir { align-self: stretch; min-height: 44px; } }
   @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
 
   html { scroll-behavior: smooth; }
@@ -318,6 +340,7 @@ function ClinicCard({ clinic, index }) {
   const placeLine = [clinic.area, clinic.city].filter(Boolean).join(', ');
   const unavailable = clinic.is_paused || (clinic.schedule && clinic.schedule.bookingOpen === false);
   const icon = specialtyIcon(clinic.specialty);
+  const mapsHref = isGoogleMapsLink(clinic.maps_url) ? clinic.maps_url.trim() : '';
 
   return (
     <div className="cqh-card cqh-rise" style={{ animationDelay: `${Math.min(index, 8) * 70}ms` }}>
@@ -345,6 +368,11 @@ function ClinicCard({ clinic, index }) {
         {placeLine && <p style={{ margin: 0, fontSize: '13.5px', color: '#5a6472', fontWeight: 600 }}>📍 {placeLine}</p>}
         {clinic.address && <p style={{ margin: 0, fontSize: '12.5px', color: '#a8b1bd', paddingLeft: '22px' }}>{clinic.address}</p>}
         {clinic.timings && <p style={{ margin: 0, fontSize: '13.5px', color: '#5a6472', fontWeight: 600 }}>🕒 {clinic.timings}</p>}
+        {mapsHref && (
+          <a className="cqh-dir" href={mapsHref} target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${clinic.name} in Google Maps`}>
+            📍 Directions
+          </a>
+        )}
       </div>
 
       <Link
