@@ -34,7 +34,10 @@ const ADMIN_CSS = `
   .cqa-up-item > * { min-width: 0; }
   @media (max-width: 900px) {
     .cqa-page { padding: 14px 12px 28px; }
-    .cqa-main { display: flex; flex-direction: column; gap: 14px; }
+    .cqa-main { display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
+    .cqa-main .cqa-card { width: 100%; }
+    .cqa-qr img, .cqa-qr .cqa-qrimg { display: block; margin: 0 auto; }
+    .cqa-top { flex-direction: column; align-items: stretch; }
     .cqa-col { display: contents; }
     .cqa-now { order: 1; }
     .cqa-walkin { order: 2; }
