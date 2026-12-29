@@ -27,6 +27,7 @@ const ADMIN_CSS = `
     .cqa-now { order: 1; }
     .cqa-walkin { order: 2; }
     .cqa-waiting { order: 3; }
+    .cqa-upcoming { order: 4; }
     .cqa-tokens { order: 4; }
     .cqa-skipped { order: 5; }
     .cqa-qr { order: 6; }
@@ -208,6 +209,7 @@ function QueueRow({ p, index, now }) {
           {p.num_patients === 1 ? '1 person' : `Group of ${p.num_patients}`} · joined {formatTime(p.created_at)}
           {rejoined && <span style={{ color: '#e67e22' }}> · back after skip</span>}
         </p>
+        {p.booked_ahead && <Chip tone="blue" style={{ marginTop: '6px', fontSize: '11.5px', padding: '3px 10px' }}>📅 Booked ahead</Chip>}
         <ArrivalChip patient={p} now={now} />
       </div>
       {first && <Chip tone="navy">Next</Chip>}
@@ -235,6 +237,7 @@ export default function Admin() {
   const [capacity, setCapacity] = useState(null);
   const [limitInput, setLimitInput] = useState('');
   const [limitSaving, setLimitSaving] = useState(false);
+  const [upcoming, setUpcoming] = useState(null); // next-day bookings
 
   // Ticks so "Coming by 5:30 PM" turns green once that time has passed
   const [now, setNow] = useState(Date.now());
@@ -388,6 +391,25 @@ export default function Admin() {
     return () => {
       socket.off('full-queue-updated', load);
       socket.off('capacity-updated', load);
+    };
+  }, [api, socket]);
+
+  // Tokens booked ahead for upcoming sessions (next-day booking)
+  useEffect(() => {
+    const load = () => {
+      fetch(`${api}/queue/upcoming`, { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => { if (data) setUpcoming(data); })
+        .catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, 60000);
+    socket.on('capacity-updated', load);
+    socket.on('clinic-updated', load);
+    return () => {
+      clearInterval(timer);
+      socket.off('capacity-updated', load);
+      socket.off('clinic-updated', load);
     };
   }, [api, socket]);
 
@@ -798,6 +820,36 @@ export default function Admin() {
                 )}
               </form>
             </Card>
+
+            {/* ── Booked ahead (next-day booking) ── */}
+            {upcoming && upcoming.enabled && (upcoming.items.length > 0 || upcoming.opensText) && (
+              <Card
+                className="cqa-upcoming"
+                title="Booked ahead"
+                subtitle="Patients who booked for the next session. They join this queue in order when its booking opens."
+              >
+                {upcoming.items.length === 0 ? (
+                  <p style={{ margin: 0, fontSize: '13px', color: C.mute, lineHeight: 1.5 }}>{upcoming.opensText}</p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {upcoming.items.map(item => (
+                      <div key={`${item.sessionId}|${item.date}`} style={{
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap',
+                        padding: '10px 12px', borderRadius: '14px', background: '#f5f8fc', border: `1.5px solid ${C.line}`,
+                      }}>
+                        <div style={{ minWidth: 0 }}>
+                          <p style={{ margin: 0, fontSize: '14px', fontWeight: 800, color: C.navy }}>{item.label}</p>
+                          <p style={{ margin: '2px 0 0', fontSize: '12px', color: C.mute }}>{item.startText} · booking opens {item.bookingOpensText}</p>
+                        </div>
+                        <Chip tone={item.full ? 'red' : 'blue'}>
+                          {item.bookedTokens} token{item.bookedTokens === 1 ? '' : 's'} ({item.bookedPeople} {item.bookedPeople === 1 ? 'person' : 'people'}){item.full ? ' · full' : ''}
+                        </Chip>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            )}
 
             {/* ── Online token limit (only shown when the clinic uses one) ── */}
             {capacity && capacity.limit !== null && (

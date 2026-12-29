@@ -254,6 +254,65 @@ function publicStatus(status) {
   };
 }
 
+// ── Next-day booking ───────────────────────────────────────────────
+// Times of ONE occurrence of a session (a session row + the IST day it starts on).
+// Returns null if the session's times are invalid.
+function occurrenceTimes(row, dateKey) {
+  const s = sessionFromRow(row);
+  if (s.startMin === null || s.endMin === null) return null;
+  const startMs = keyMidnightMs(dateKey) + s.startMin * MIN_MS;
+  const endMs = startMs + durationMin(s.startMin, s.endMin) * MIN_MS;
+  return {
+    sessionId: s.id,
+    slot: s.slot,
+    name: s.name,
+    dateKey,
+    startMs,
+    endMs,
+    openMs: startMs - s.opensBefore * MIN_MS,   // normal booking opens
+    closeMs: endMs - s.closesBefore * MIN_MS,   // normal booking closes
+    closedDay: s.closedDays.includes(keyWeekday(dateKey)),
+  };
+}
+
+// Which occurrences can be booked ahead right now?
+// For an occurrence starting on day D, the advance window runs from D-1 at opensAt (IST)
+// until that occurrence's normal booking opens. Only D = today or tomorrow count.
+// Returns { items: [occurrence...], nextOpenMs } — nextOpenMs is when a window next opens (or null).
+function advanceStatus(sessionRows, opensAt, nowMs = Date.now()) {
+  const opensMin = parseTime(opensAt) ?? 18 * 60;
+  const rows = (sessionRows || []).slice().sort((a, b) => a.slot - b.slot);
+  const todayKey = istDateKey(nowMs);
+  const bookableKeys = [todayKey, addDaysToKey(todayKey, 1)];
+
+  const items = [];
+  let nextOpenMs = null;
+
+  for (const key of [...bookableKeys, addDaysToKey(todayKey, 2)]) {
+    for (const row of rows) {
+      const occ = occurrenceTimes(row, key);
+      if (!occ || occ.closedDay) continue;
+      const windowStart = keyMidnightMs(addDaysToKey(key, -1)) + opensMin * MIN_MS;
+      const windowEnd = occ.openMs;
+      if (windowEnd <= windowStart) continue; // normal booking already opens before the advance time
+
+      if (nowMs >= windowStart && nowMs < windowEnd) {
+        if (bookableKeys.includes(key)) items.push({ ...occ, windowStartMs: windowStart });
+      } else if (windowStart > nowMs && (nextOpenMs === null || windowStart < nextOpenMs)) {
+        nextOpenMs = windowStart;
+      }
+    }
+  }
+
+  items.sort((a, b) => a.startMs - b.startMs);
+  return { items, nextOpenMs };
+}
+
+// "Today · Morning" / "Tomorrow · Evening"
+function dayLabel(dateKey, nowMs = Date.now()) {
+  return dateKey === istDateKey(nowMs) ? 'Today' : 'Tomorrow';
+}
+
 // ── Checking what the owner typed in ───────────────────────────────
 // Returns { sessions: [...rows] } or { error: '...' }
 function normalizeSessions(input) {
@@ -297,6 +356,16 @@ function normalizeSessions(input) {
         return { error: `${name}: the online token limit must be a whole number from 1 to 1000` };
     }
 
+    // Next-day booking cap: empty = no separate cap
+    let maxAdvancePeople = null;
+    if (item.maxAdvancePeople !== undefined && item.maxAdvancePeople !== null) {
+      maxAdvancePeople = Number(item.maxAdvancePeople);
+      if (!Number.isInteger(maxAdvancePeople) || maxAdvancePeople < 1 || maxAdvancePeople > 1000)
+        return { error: `${name}: the advance tokens limit must be a whole number from 1 to 1000` };
+      if (maxOnlinePeople !== null && maxAdvancePeople > maxOnlinePeople)
+        return { error: `${name}: the advance tokens limit can't be more than the online token limit` };
+    }
+
     const duration = durationMin(startMin, endMin);
     if (duration + opensBefore <= closesBefore)
       return { error: `${name}: booking would close before it opens` };
@@ -310,6 +379,7 @@ function normalizeSessions(input) {
       closed_days: closedDays,
       closing_warning: closingWarning,
       max_online_people: maxOnlinePeople,
+      max_advance_people: maxAdvancePeople,
       _start: startMin,
       _duration: duration,
     });
@@ -354,6 +424,9 @@ module.exports = {
   istDateKey,
   addDaysToKey,
   timeLabel,
+  occurrenceTimes,
+  advanceStatus,
+  dayLabel,
   whenText,
   waitText,
   nextClockTimeMs,

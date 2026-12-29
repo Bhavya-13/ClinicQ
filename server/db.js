@@ -21,13 +21,13 @@ const FALLBACK_MINS_PER_PERSON = 6;
 // Everything that may be shown publicly about a patient.
 // access_token is deliberately NOT included — it's the patient's private key.
 const PUBLIC_PATIENT_FIELDS =
-  'id, clinic_id, queue_id, names, num_patients, token_number, status, checkin_status, skip_reason, called_at, checkin_deadline, done_at, created_at, arrival_by';
+  'id, clinic_id, queue_id, names, num_patients, token_number, status, checkin_status, skip_reason, called_at, checkin_deadline, done_at, created_at, arrival_by, booked_ahead';
 
 const SESSION_FIELDS =
-  'id, slot, name, start_time, end_time, booking_opens_before_min, booking_closes_before_end_min, closed_days, closing_warning, max_online_people';
+  'id, slot, name, start_time, end_time, booking_opens_before_min, booking_closes_before_end_min, closed_days, closing_warning, max_online_people, max_advance_people';
 
 const CLINIC_ADMIN_FIELDS =
-  'id, slug, name, doctor_name, specialty, area, city, address, timings, is_listed, day_reset_hour, is_active, is_paused, created_at';
+  'id, slug, name, doctor_name, specialty, area, city, address, timings, is_listed, day_reset_hour, is_active, is_paused, created_at, advance_booking, advance_opens_at';
 
 // What anyone may see about a listed clinic on the public homepage
 const CLINIC_LISTING_FIELDS =
@@ -124,10 +124,10 @@ async function listActiveClinics() {
   return data.map(tidy);
 }
 
-async function createClinic({ slug, name, pinHash, dayResetHour, listing = {} }) {
+async function createClinic({ slug, name, pinHash, dayResetHour, listing = {}, extra = {} }) {
   const { data, error } = await supabase
     .from('clinics')
-    .insert({ slug, name, pin_hash: pinHash, day_reset_hour: dayResetHour, ...listing })
+    .insert({ slug, name, pin_hash: pinHash, day_reset_hour: dayResetHour, ...listing, ...extra })
     .select(CLINIC_ADMIN_FIELDS)
     .single();
   if (error) throw error;
@@ -220,8 +220,9 @@ async function findQueue(clinicId, dateKey, sessionId) {
   return data;
 }
 
+// cleanupFilter = null creates the queue without removing anything (used for next-day booking)
 async function createQueue(clinic, dateKey, sessionId, cleanupFilter) {
-  await cleanupQueues(clinic.id, cleanupFilter);
+  if (cleanupFilter) await cleanupQueues(clinic.id, cleanupFilter);
 
   const { data, error } = await supabase
     .from('queues')
@@ -252,7 +253,8 @@ async function getQueueContext(clinic, { create = false } = {}) {
     const dateKey = getClinicDateKey(clinic.day_reset_hour);
     let queue = await findQueue(clinic.id, dateKey, null);
     if (!queue && create) {
-      queue = await createQueue(clinic, dateKey, null, q => q.neq('date', dateKey));
+      // Only older days are removed; a future-dated (booked-ahead) queue is never deleted
+      queue = await createQueue(clinic, dateKey, null, q => q.lt('date', dateKey));
     }
     return { queue, status };
   }
@@ -363,6 +365,148 @@ async function setQueueLimit(clinic, limit) {
     .update({ limit_override: limit })
     .eq('id', queue.id);
   if (error) throw error;
+}
+
+
+// ── Next-day booking ───────────────────────────────────────────────
+
+async function getQueueById(queueId) {
+  const { data, error } = await supabase.from('queues').select('*').eq('id', queueId).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+function advanceEnabled(clinic) {
+  return clinic.advance_booking === true && Array.isArray(clinic.sessions) && clinic.sessions.length > 0;
+}
+
+// Counts for one occurrence's queue (null queue = nobody booked yet)
+async function occurrenceCounts(queue) {
+  const counts = { onlinePeople: 0, advancePeople: 0, bookedTokens: 0, bookedPeople: 0 };
+  if (!queue) return counts;
+  const { data, error } = await supabase
+    .from('patients')
+    .select('num_patients, status, checkin_status, source, booked_ahead')
+    .eq('queue_id', queue.id);
+  if (error) throw error;
+  for (const p of data) {
+    const gone = p.status === 'done' && (p.checkin_status === 'cancelled' || p.checkin_status === 'replaced');
+    if (gone) continue;
+    if (p.source === 'online') counts.onlinePeople += p.num_patients;
+    if (p.booked_ahead) {
+      counts.advancePeople += p.num_patients;
+      counts.bookedTokens += 1;
+      counts.bookedPeople += p.num_patients;
+    }
+  }
+  return counts;
+}
+
+// Everything that can be booked ahead right now, with its numbers.
+async function getUpcoming(clinic, nowMs = Date.now()) {
+  if (!advanceEnabled(clinic)) return { enabled: false, opensText: null, items: [] };
+
+  const { items: occs, nextOpenMs } = schedule.advanceStatus(clinic.sessions, clinic.advance_opens_at, nowMs);
+  const items = [];
+
+  for (const occ of occs) {
+    const session = clinic.sessions.find(s => s.id === occ.sessionId) || {};
+    const queue = await findQueue(clinic.id, occ.dateKey, occ.sessionId);
+    const counts = await occurrenceCounts(queue);
+
+    // Same rule as getCapacity: a staff override only counts while the owner has a limit on
+    const defaultLimit = session.max_online_people ?? null;
+    const onlineLimit = defaultLimit === null ? null : (queue?.limit_override != null ? queue.limit_override : defaultLimit);
+    const advanceLimit = session.max_advance_people ?? null;
+
+    const left = [];
+    if (onlineLimit !== null) left.push(onlineLimit - counts.onlinePeople);
+    if (advanceLimit !== null) left.push(advanceLimit - counts.advancePeople);
+    const spotsLeft = left.length === 0 ? null : Math.max(0, Math.min(...left));
+
+    const day = schedule.dayLabel(occ.dateKey, nowMs);
+    items.push({
+      sessionId: occ.sessionId,
+      date: occ.dateKey,
+      label: `${day} · ${occ.name}`,
+      sessionName: occ.name,
+      startText: `${schedule.timeLabel(occ.startMs)} – ${schedule.timeLabel(occ.endMs)}`,
+      startMs: occ.startMs,
+      bookingOpensText: schedule.whenText(occ.openMs, nowMs),
+      bookingOpensMs: occ.openMs,
+      bookedTokens: counts.bookedTokens,
+      bookedPeople: counts.bookedPeople,
+      nextToken: (queue?.current_number || 0) + 1, // approximate
+      spotsLeft,
+      full: spotsLeft !== null && spotsLeft <= 0,
+      // internal (stripped before sending)
+      _onlineLimit: onlineLimit,
+      _advanceLimit: advanceLimit,
+      _counts: counts,
+    });
+  }
+
+  const opensText = items.length === 0 && nextOpenMs !== null
+    ? `Booking for the next day opens ${schedule.whenText(nextOpenMs, nowMs)}.`
+    : null;
+
+  return { enabled: true, opensText, items };
+}
+
+// Is this patient's queue a session that has not opened for normal booking yet?
+// Returns the occurrence details, or null.
+async function getUpcomingInfoForQueue(clinic, queueId, nowMs = Date.now()) {
+  const queue = await getQueueById(queueId);
+  if (!queue || !queue.session_id) return null;
+  const session = (clinic.sessions || []).find(s => s.id === queue.session_id);
+  if (!session) return null;
+  const occ = schedule.occurrenceTimes(session, String(queue.date).slice(0, 10));
+  if (!occ || nowMs >= occ.openMs) return null;
+  return {
+    label: `${schedule.dayLabel(occ.dateKey, nowMs)} · ${occ.name}`,
+    sessionName: occ.name,
+    date: occ.dateKey,
+    startText: `${schedule.timeLabel(occ.startMs)} – ${schedule.timeLabel(occ.endMs)}`,
+    bookingOpensText: schedule.whenText(occ.openMs, nowMs),
+    bookingOpensMs: occ.openMs,
+  };
+}
+
+// Books a token for an upcoming occurrence. `item` comes from getUpcoming (already checked).
+// Throws DAILY_LIMIT when there is no room.
+async function registerAdvancePatient(clinic, item, names, numPatients) {
+  const c = item._counts;
+  if (
+    (item._onlineLimit !== null && c.onlinePeople + numPatients > item._onlineLimit) ||
+    (item._advanceLimit !== null && c.advancePeople + numPatients > item._advanceLimit)
+  ) {
+    const err = new Error('Advance token limit reached');
+    err.code = 'DAILY_LIMIT';
+    err.capacity = { sessionName: item.label, spotsLeft: item.spotsLeft };
+    err.people = numPatients;
+    throw err;
+  }
+
+  let queue = await findQueue(clinic.id, item.date, item.sessionId);
+  if (!queue) queue = await createQueue(clinic, item.date, item.sessionId, null); // never cleans anything up
+  const tokenNumber = await takeNextTokenNumber(queue.id);
+
+  const { data, error } = await supabase
+    .from('patients')
+    .insert({
+      clinic_id: clinic.id,
+      queue_id: queue.id,
+      names,
+      num_patients: numPatients,
+      token_number: tokenNumber,
+      access_token: newAccessToken(),
+      source: 'online',
+      booked_ahead: true,
+    })
+    .select('*')
+    .single();
+  if (error) throw error;
+  return data;
 }
 
 // ── Patients ───────────────────────────────────────────────────────
@@ -638,6 +782,9 @@ async function rejoinQueue(clinic, accessToken) {
   const queue = await getTodayQueue(clinic);
   const inLiveQueue = !!queue && old.queue_id === queue.id;
 
+  // Booked ahead for a session that hasn't opened yet: never move it into today's queue
+  if (!inLiveQueue && (await getUpcomingInfoForQueue(clinic, old.queue_id))) return null;
+
   // Skipped in the live queue: swaps the old token for a new one, so it never counts against the limit
   if (old.status === 'skipped' && inLiveQueue) {
     return moveToCurrentQueue(clinic, old, { asRejoined: true, fromStatuses: ['skipped'] });
@@ -721,8 +868,9 @@ async function markDone(clinicId, patientId) {
   if (avgError) throw avgError;
 }
 
-async function findActivePatientByName(clinic, name, numPatients) {
-  const queue = await getTodayQueue(clinic);
+// queueId: check a specific queue (next-day booking); default = the live queue
+async function findActivePatientByName(clinic, name, numPatients, queueId = null) {
+  const queue = queueId ? { id: queueId } : await getTodayQueue(clinic);
   if (!queue) return null;
 
   const normalized = name.trim().toLowerCase();
@@ -843,4 +991,9 @@ module.exports = {
   findRecentlySkippedByName,
   markDone,
   findActivePatientByName,
+  findQueue,
+  getQueueById,
+  getUpcoming,
+  getUpcomingInfoForQueue,
+  registerAdvancePatient,
 };

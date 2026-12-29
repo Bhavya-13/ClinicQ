@@ -11,6 +11,74 @@ const CLOSED_COPY = {
   unavailable: { icon: 'ℹ️', title: 'Booking unavailable' },
 };
 
+// "When do you want to come?" — today's live queue, or a session that can be booked ahead
+function DayPicker({ choice, onChoose, todayAvailable, todayLabel, items, itemKey }) {
+  const option = (key, selected, disabled, children) => (
+    <button
+      key={key}
+      type="button"
+      onClick={() => !disabled && onChoose(key)}
+      disabled={disabled}
+      aria-pressed={selected}
+      style={{
+        textAlign: 'left', width: '100%', borderRadius: '16px', padding: '14px 16px', fontFamily: 'inherit',
+        border: `2px solid ${selected ? '#2d6a9f' : '#e3e9f1'}`,
+        background: selected ? 'linear-gradient(135deg,#f0f7ff,#e8f2ff)' : disabled ? '#f7f8fa' : 'white',
+        boxShadow: selected ? '0 8px 20px rgba(45,106,159,0.16)' : 'none',
+        cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1,
+        transition: 'all 0.15s',
+      }}
+    >
+      {children}
+    </button>
+  );
+
+  const stat = (text, tone = '#5a6472', bg = '#f1f4f8') => (
+    <span style={{ display: 'inline-block', padding: '3px 9px', borderRadius: '999px', background: bg, color: tone, fontSize: '12px', fontWeight: 700, marginRight: '6px', marginTop: '6px' }}>
+      {text}
+    </span>
+  );
+
+  return (
+    <div style={{ marginBottom: '18px' }}>
+      <p style={{ display: 'block', fontSize: '11.5px', fontWeight: '700', color: '#5a6472', margin: '0 0 10px', textTransform: 'uppercase', letterSpacing: '1px' }}>
+        When do you want to come?
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        {todayAvailable && option('today', choice === 'today', false, (
+          <>
+            <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontSize: '15px', fontWeight: 800, color: '#1e3a5f' }}>{todayLabel}</span>
+              <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#00875f', background: '#e8f8f5', padding: '3px 9px', borderRadius: '999px' }}>● Live now</span>
+            </span>
+            <span style={{ display: 'block', fontSize: '12.5px', color: '#6b7684', marginTop: '4px' }}>Join the queue that's running right now</span>
+          </>
+        ))}
+
+        {items.map(item => {
+          const key = itemKey(item);
+          return option(key, choice === key, item.full, (
+            <>
+              <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '15px', fontWeight: 800, color: '#1e3a5f' }}>{item.label}</span>
+                {item.full
+                  ? <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#c0392b', background: '#ffe9e9', padding: '3px 9px', borderRadius: '999px' }}>Full</span>
+                  : <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#2d6a9f', background: '#e8f2ff', padding: '3px 9px', borderRadius: '999px' }}>Book ahead</span>}
+              </span>
+              <span style={{ display: 'block', fontSize: '12.5px', color: '#6b7684', marginTop: '4px' }}>{item.startText}</span>
+              <span style={{ display: 'block' }}>
+                {stat(`${item.bookedTokens} booked`)}
+                {!item.full && stat(`Your token ≈ #${item.nextToken}`, '#1e3a5f', '#dbeafe')}
+                {item.spotsLeft !== null && !item.full && stat(`${item.spotsLeft} spot${item.spotsLeft === 1 ? '' : 's'} left`, '#c47f0a', '#fff3e0')}
+              </span>
+            </>
+          ));
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function Register() {
   const { slug, clinic, api, socket } = useClinic();
   const [numPatients, setNumPatients] = useState(1);
@@ -20,6 +88,8 @@ export default function Register() {
   const [isPaused, setIsPaused] = useState(clinic.isPaused);
   const [capacity, setCapacity] = useState(null);   // online token limit info
   const [lateWarning, setLateWarning] = useState(''); // "you may not be seen before closing"
+  const [upcoming, setUpcoming] = useState(null);    // next-day booking options
+  const [choice, setChoice] = useState('today');     // 'today' or 'sessionId|date'
   const navigate = useNavigate();
 
   // Is online booking open right now? (the page updates by itself when this changes)
@@ -29,8 +99,53 @@ export default function Register() {
 
   // Online token limit (null = this clinic has none)
   const limitReached = !!capacity && capacity.limitReached;
-  const spotsLeft = capacity && capacity.limit !== null ? capacity.spotsLeft : null;
-  const maxPeople = spotsLeft !== null ? Math.max(1, Math.min(10, spotsLeft)) : 10;
+  const todaySpotsLeft = capacity && capacity.limit !== null ? capacity.spotsLeft : null;
+
+  // Next-day booking: sessions that can be booked ahead right now
+  const upcomingItems = upcoming?.items || [];
+  const hasUpcoming = upcomingItems.length > 0;
+  const todayAvailable = !bookingClosed && !limitReached;
+  const itemKey = (item) => `${item.sessionId}|${item.date}`;
+  const selectedItem = choice === 'today' ? null : upcomingItems.find(i => itemKey(i) === choice) || null;
+  const bookingAhead = !!selectedItem;
+
+  // Keep the choice valid when options change
+  useEffect(() => {
+    if (choice === 'today' && (todayAvailable || !hasUpcoming)) return;
+    if (choice !== 'today' && upcomingItems.some(i => itemKey(i) === choice && !i.full)) return;
+    if (todayAvailable) { setChoice('today'); return; }
+    const firstOpen = upcomingItems.find(i => !i.full);
+    if (firstOpen) setChoice(itemKey(firstOpen));
+    else if (choice !== 'today' && !upcomingItems.some(i => itemKey(i) === choice)) setChoice('today');
+  }, [choice, todayAvailable, hasUpcoming, upcomingItems]);
+
+  const spotsLeft = bookingAhead ? selectedItem.spotsLeft : todaySpotsLeft;
+  const maxPeople = spotsLeft !== null && spotsLeft !== undefined ? Math.max(1, Math.min(10, spotsLeft)) : 10;
+
+  const loadUpcoming = useCallback(() => {
+    fetch(`${api}/queue/upcoming`, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => { if (data) setUpcoming(data); })
+      .catch(() => {});
+  }, [api]);
+
+  // Refresh the next-day options live, and every minute (windows open and close by the clock)
+  useEffect(() => {
+    loadUpcoming();
+    const timer = setInterval(loadUpcoming, 60000);
+    socket.on('capacity-updated', loadUpcoming);
+    socket.on('full-queue-updated', loadUpcoming);
+    socket.on('clinic-updated', loadUpcoming);
+    return () => {
+      clearInterval(timer);
+      socket.off('capacity-updated', loadUpcoming);
+      socket.off('full-queue-updated', loadUpcoming);
+      socket.off('clinic-updated', loadUpcoming);
+    };
+  }, [socket, loadUpcoming]);
+
+  // The clinic info changed (session started, settings changed): refresh as well
+  useEffect(() => { loadUpcoming(); }, [clinic, loadUpcoming]);
 
   const loadCapacity = useCallback(() => {
     fetch(`${api}/capacity`, { cache: 'no-store' })
@@ -65,14 +180,21 @@ export default function Register() {
 
   const submit = async (acceptLate) => {
     setError('');
-    if (isPaused || bookingClosed || limitReached) return;
+    if (isPaused) return;
+    if (bookingAhead ? selectedItem.full : (bookingClosed || limitReached)) {
+      if (hasUpcoming) setError('Please choose when you want to come.');
+      return;
+    }
     if (!name.trim()) { setError('Please enter your name.'); return; }
     setLoading(true);
     try {
       const res = await fetch(`${api}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ names: [name.trim()], numPatients, acceptLate }),
+        body: JSON.stringify({
+          names: [name.trim()], numPatients, acceptLate,
+          ...(bookingAhead ? { bookFor: { sessionId: selectedItem.sessionId, date: selectedItem.date } } : {}),
+        }),
       });
       const data = await res.json();
 
@@ -82,7 +204,8 @@ export default function Register() {
         return;
       }
       if (!res.ok) {
-        if (data.code === 'LIMIT_REACHED') loadCapacity();
+        if (data.code === 'LIMIT_REACHED') { loadCapacity(); loadUpcoming(); }
+        if (data.code === 'ADVANCE_CLOSED') loadUpcoming();
         throw new Error(data.error);
       }
 
@@ -186,7 +309,7 @@ export default function Register() {
             </p>
           )}
 
-          {!bookingClosed && !limitReached && spotsLeft !== null && spotsLeft <= 10 && (
+          {!bookingAhead && !bookingClosed && !limitReached && spotsLeft !== null && spotsLeft <= 10 && (
             <p style={{
               display: 'inline-block', margin: '14px 6px 0', padding: '6px 14px', borderRadius: '20px',
               background: '#fff3e0', color: '#c47f0a', fontSize: '12.5px', fontWeight: '700',
@@ -196,15 +319,22 @@ export default function Register() {
           )}
         </div>
 
-        {bookingClosed ? (
+        {bookingClosed && !hasUpcoming ? (
           /* ── Booking is closed: explain why instead of showing the form ── */
-          blockCard(
-            closedCopy.icon,
-            closedCopy.title,
-            schedule.message,
-            'This page updates by itself when booking opens — no need to refresh.'
-          )
-        ) : limitReached ? (
+          <>
+            {blockCard(
+              closedCopy.icon,
+              closedCopy.title,
+              schedule.message,
+              'This page updates by itself when booking opens — no need to refresh.'
+            )}
+            {upcoming?.enabled && upcoming.opensText && (
+              <p style={{ margin: '14px 0 0', padding: '10px 14px', borderRadius: '12px', background: '#eef6ff', color: '#2d6a9f', fontSize: '13px', fontWeight: 700, textAlign: 'center', lineHeight: 1.5 }}>
+                📅 {upcoming.opensText}
+              </p>
+            )}
+          </>
+        ) : limitReached && !hasUpcoming ? (
           /* ── Online tokens are full ── */
           blockCard(
             '🎟️',
@@ -226,7 +356,30 @@ export default function Register() {
               </div>
             )}
 
-            <QueueSnapshot />
+            {hasUpcoming && (bookingClosed || limitReached) && (
+              /* Today's booking is closed or full, but the next session can be booked ahead */
+              <div style={{ background: '#f5f8fc', border: '1.5px solid #dbe6f3', borderRadius: '14px', padding: '12px 14px', marginBottom: '16px', display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
+                <span style={{ fontSize: '18px' }}>{bookingClosed ? closedCopy.icon : '🎟️'}</span>
+                <p style={{ margin: 0, fontSize: '13px', color: '#5a6472', lineHeight: 1.5 }}>
+                  {bookingClosed
+                    ? schedule.message
+                    : `Online tokens${capacity?.sessionName ? ` for ${capacity.sessionName}` : ''} are full today.`}
+                </p>
+              </div>
+            )}
+
+            {hasUpcoming && (
+              <DayPicker
+                choice={choice}
+                onChoose={(key) => { setChoice(key); setLateWarning(''); setError(''); }}
+                todayAvailable={todayAvailable}
+                todayLabel={schedule?.sessionName ? `Today · ${schedule.sessionName}` : 'Today'}
+                items={upcomingItems}
+                itemKey={itemKey}
+              />
+            )}
+
+            {!bookingAhead && todayAvailable && <QueueSnapshot />}
             <form onSubmit={handleSubmit}>
 
               <div style={{ marginBottom: '22px' }}>
@@ -351,7 +504,11 @@ export default function Register() {
                   onMouseDown={e => { if (!loading && !isPaused) e.currentTarget.style.transform = 'scale(0.98)'; }}
                   onMouseUp={e => { e.currentTarget.style.transform = 'scale(1)'; }}
                 >
-                  {isPaused ? 'Registrations Paused' : loading ? 'Checking...' : 'Get My Token →'}
+                  {isPaused
+                    ? 'Registrations Paused'
+                    : loading
+                      ? 'Checking...'
+                      : bookingAhead ? `Book for ${selectedItem.label} →` : 'Get My Token →'}
                 </button>
               )}
             </form>

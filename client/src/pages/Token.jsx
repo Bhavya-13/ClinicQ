@@ -70,7 +70,7 @@ export default function Token() {
         setLoading(false);
         // Remember an active token so the homepage can offer a quick "back to my token" card
         try {
-          if (data && !data.queueEnded && (data.status === 'waiting' || data.status === 'called')) {
+          if (data && !data.queueEnded && !data.upcoming && (data.status === 'waiting' || data.status === 'called')) {
             localStorage.setItem('cq_active_token', JSON.stringify({ slug, accessToken, clinicName: clinic.name }));
           }
         } catch { /* storage may be blocked, that's fine */ }
@@ -103,8 +103,31 @@ export default function Token() {
   // A session started or ended: ask the server again whether this token is still in the live queue
   useEffect(() => {
     socket.on('clinic-updated', fetchPatient);
-    return () => socket.off('clinic-updated', fetchPatient);
+    socket.on('capacity-updated', fetchPatient);
+    return () => {
+      socket.off('clinic-updated', fetchPatient);
+      socket.off('capacity-updated', fetchPatient);
+    };
   }, [socket, fetchPatient]);
+
+  // Booked ahead: switch to the live view by itself when that session's booking opens
+  const upcomingOpensMs = patient?.upcoming?.bookingOpensMs ?? null;
+  useEffect(() => {
+    if (!upcomingOpensMs) return;
+    const delay = Math.max(0, upcomingOpensMs - Date.now()) + 2000;
+    const timer = setTimeout(() => {
+      fetchPatient();
+      fetch(`${api}/queue/full`)
+        .then(r => r.json())
+        .then(data => {
+          setFullQueue(data.queue || []);
+          setSkippedList(data.skipped || []);
+          setAvgMins(data.avgMinsPerPerson);
+        })
+        .catch(() => {});
+    }, Math.min(delay, 2147000000));
+    return () => clearTimeout(timer);
+  }, [upcomingOpensMs, fetchPatient, api]);
 
   // Countdown while called and not yet checked in
   useEffect(() => {
@@ -245,12 +268,14 @@ export default function Token() {
   const isCancelled = patient?.status === 'done' && patient?.checkin_status === 'cancelled';
   // Still waiting (or skipped) in a queue that has already closed
   const isEnded = !!patient?.queueEnded && ['waiting', 'called', 'skipped'].includes(patient.status);
+  // Booked ahead for a session whose booking hasn't opened yet
+  const upcoming = patient?.upcoming && patient.status === 'waiting' ? patient.upcoming : null;
   const isSkipped = (patient?.status === 'skipped' || wasSkipped) && !rejoining && !isReplaced && !isCancelled && !isEnded;
   const isRejoined = patient?.checkin_status === 'rejoined';
   const isCalled = patient?.status === 'called' && !isEnded;
-  const isWaiting = patient?.status === 'waiting' && !isEnded;
+  const isWaiting = patient?.status === 'waiting' && !isEnded && !upcoming;
   const isDone = patient?.status === 'done' && !isReplaced && !isCancelled;
-  const canCancel = isWaiting || (isCalled && !checkedIn);
+  const canCancel = isWaiting || !!upcoming || (isCalled && !checkedIn);
   const registeredAt = formatRegisteredAt(patient?.created_at);
 
   const S = {
@@ -372,6 +397,21 @@ export default function Token() {
           </div>
         )}
 
+        {/* ── Booked ahead for a later session ── */}
+        {upcoming && (
+          <div style={{ background: 'linear-gradient(135deg,#1e3a5f,#2d6a9f)', borderRadius: '20px', padding: '22px', marginBottom: '16px', textAlign: 'center', boxShadow: '0 10px 26px rgba(30,58,95,0.3)' }}>
+            <div style={{ fontSize: '28px', marginBottom: '6px' }}>📅</div>
+            <p style={{ color: 'rgba(255,255,255,0.75)', fontSize: '11.5px', fontWeight: 800, letterSpacing: '2px', textTransform: 'uppercase', margin: '0 0 4px' }}>
+              Booked for
+            </p>
+            <p style={{ color: 'white', fontWeight: '900', fontSize: '21px', margin: '0 0 6px' }}>{upcoming.label}</p>
+            <p style={{ color: 'rgba(255,255,255,0.85)', fontSize: '13.5px', margin: '0 0 14px' }}>Session {upcoming.startText}</p>
+            <p style={{ background: 'rgba(255,255,255,0.14)', borderRadius: '12px', padding: '11px 14px', color: 'white', fontSize: '13px', fontWeight: 600, margin: 0, lineHeight: 1.5 }}>
+              Your live position starts when booking opens {upcoming.bookingOpensText}. This page updates by itself then.
+            </p>
+          </div>
+        )}
+
         {isCalled && !checkedIn && (
           <div style={{ background: 'linear-gradient(135deg,#ff8c00,#ffa500)', borderRadius: '20px', padding: '24px', marginBottom: '16px', textAlign: 'center', boxShadow: '0 8px 24px rgba(255,140,0,0.4)' }}>
             <div style={{ fontSize: '28px', marginBottom: '8px' }}>🔔</div>
@@ -453,6 +493,7 @@ export default function Token() {
             {isCalled && !checkedIn && <span style={{ ...S.badge, background: '#fff8e1', color: '#f39c12' }}>Called</span>}
             {isCalled && checkedIn && <span style={{ ...S.badge, background: '#e8f8f5', color: '#00b894' }}>Checked In</span>}
             {isWaiting && !isRejoined && <span style={{ ...S.badge, background: '#f0f7ff', color: '#2d6a9f' }}>Waiting</span>}
+            {upcoming && <span style={{ ...S.badge, background: '#e8f2ff', color: '#2d6a9f' }}>Booked ahead</span>}
             {isDone && <span style={{ ...S.badge, background: '#f0fff4', color: '#27ae60' }}>Done</span>}
           </div>
 
@@ -555,8 +596,8 @@ export default function Token() {
           </div>
         )}
 
-        {/* The live queue belongs to the current session, so leftover tokens don't show it */}
-        {!isEnded && (
+        {/* The live queue belongs to the current session, so leftover and booked-ahead tokens don't show it */}
+        {!isEnded && !upcoming && (
           <div style={S.card}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <h2 style={{ fontSize: '16px', fontWeight: '700', color: '#1e3a5f', margin: 0 }}>Live Queue</h2>
@@ -622,7 +663,7 @@ export default function Token() {
           </div>
         )}
 
-        {!isEnded && skippedList.length > 0 && (
+        {!isEnded && !upcoming && skippedList.length > 0 && (
           <div style={S.card}>
             <h2 style={{ fontSize: '16px', fontWeight: '700', color: '#1e3a5f', margin: '0 0 16px' }}>Recently Skipped</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>

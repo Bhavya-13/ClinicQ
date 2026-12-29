@@ -85,7 +85,7 @@ const DEFAULT_NEW_SESSIONS = [
 function newSession(existing) {
   const used = existing.map(s => s.name);
   const base = DEFAULT_NEW_SESSIONS.find(d => !used.includes(d.name)) || DEFAULT_NEW_SESSIONS[1];
-  return { ...base, opensBeforeMin: 120, closesBeforeMin: 30, closedDays: [], closingWarning: true, maxOnlinePeople: null };
+  return { ...base, opensBeforeMin: 120, closesBeforeMin: 30, closedDays: [], closingWarning: true, maxOnlinePeople: null, maxAdvancePeople: null };
 }
 
 // 30 → "30 min", 120 → "2 hr"
@@ -129,7 +129,15 @@ function sessionsFromClinic(clinic) {
       closedDays: (s.closed_days || []).map(Number),
       closingWarning: s.closing_warning !== false,
       maxOnlinePeople: s.max_online_people ?? null,
+      maxAdvancePeople: s.max_advance_people ?? null,
     }));
+}
+
+function advanceFromClinic(clinic) {
+  return {
+    enabled: clinic.advance_booking === true,
+    opensAt: clinic.advance_opens_at ? String(clinic.advance_opens_at).slice(0, 5) : '18:00',
+  };
 }
 
 function sessionsPayload(list) {
@@ -142,6 +150,7 @@ function sessionsPayload(list) {
     closedDays: [...s.closedDays].map(Number).sort((a, b) => a - b),
     closingWarning: s.closingWarning !== false,
     maxOnlinePeople: s.maxOnlinePeople === null || s.maxOnlinePeople === undefined ? null : Number(s.maxOnlinePeople),
+    maxAdvancePeople: s.maxAdvancePeople === null || s.maxAdvancePeople === undefined ? null : Number(s.maxAdvancePeople),
   }));
 }
 
@@ -162,6 +171,13 @@ function validateSessionsClient(sessions) {
       const limit = Number(s.maxOnlinePeople);
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
         return `${name}: the online token limit must be a whole number from 1 to 1000.`;
+    }
+    if (s.maxAdvancePeople !== null && s.maxAdvancePeople !== undefined) {
+      const adv = Number(s.maxAdvancePeople);
+      if (!Number.isInteger(adv) || adv < 1 || adv > 1000)
+        return `${name}: the advance tokens limit must be a whole number from 1 to 1000.`;
+      if (s.maxOnlinePeople !== null && s.maxOnlinePeople !== undefined && adv > Number(s.maxOnlinePeople))
+        return `${name}: the advance tokens limit can't be more than the online token limit.`;
     }
   }
   return '';
@@ -649,6 +665,32 @@ function SessionsEditor({ sessions, onChange }) {
                   />
                 </div>
               )}
+
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer', marginTop: '14px' }}>
+                <input
+                  type="checkbox"
+                  checked={s.maxAdvancePeople !== null && s.maxAdvancePeople !== undefined}
+                  onChange={e => update(i, { maxAdvancePeople: e.target.checked ? 15 : null })}
+                  style={{ marginTop: '3px' }}
+                />
+                <span style={{ fontSize: '14px', color: '#3d4a5c', lineHeight: 1.45 }}>
+                  <strong>Advance tokens limit.</strong> Only used with next-day booking: at most this many people can book this session the day before, so people who decide on the day still get a spot. Leave unticked to use the normal online limit only.
+                </span>
+              </label>
+
+              {s.maxAdvancePeople !== null && s.maxAdvancePeople !== undefined && (
+                <div style={{ marginTop: '12px', maxWidth: '200px' }}>
+                  <label style={S.label}>Max people (booked ahead)</label>
+                  <input
+                    style={S.input}
+                    type="text"
+                    inputMode="numeric"
+                    value={s.maxAdvancePeople}
+                    onChange={e => update(i, { maxAdvancePeople: e.target.value.replace(/\D/g, '').slice(0, 4) })}
+                    placeholder="e.g. 15"
+                  />
+                </div>
+              )}
             </div>
 
             {showPreview && (
@@ -671,6 +713,39 @@ function SessionsEditor({ sessions, onChange }) {
         Token numbers start again from 1 when each session's booking opens. A session's queue stays open until the next session's booking opens.
       </p>
     </>
+  );
+}
+
+// Next-day booking: switch + the time booking opens the day before (needs sessions)
+function AdvanceBookingField({ enabled, opensAt, hasSessions, onChange }) {
+  return (
+    <div style={{ margin: '4px 0 18px', border: '1.5px solid #dbe6f3', background: '#f7faff', borderRadius: '16px', padding: '16px' }}>
+      <p style={{ ...S.sectionTitle, margin: '0 0 8px' }}>📅 Next-day booking</p>
+      {!hasSessions ? (
+        <p style={{ ...S.hint, margin: 0 }}>Add at least one session above to let patients book for the next day.</p>
+      ) : (
+        <>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={e => onChange({ enabled: e.target.checked, opensAt })}
+              style={{ marginTop: '3px' }}
+            />
+            <span style={{ fontSize: '14px', color: '#3d4a5c', lineHeight: 1.45 }}>
+              <strong>Let patients book for the next day.</strong> From the time below, patients can take a token for the next day's sessions. Their numbers carry on into the live queue when its booking opens.
+            </span>
+          </label>
+          {enabled && (
+            <div style={{ marginTop: '14px', maxWidth: '300px' }}>
+              <label style={S.label}>Opens the day before at</label>
+              <TimePicker value={opensAt} onChange={(v) => onChange({ enabled, opensAt: v })} />
+              <p style={S.hint}>IST. Set a per-session cap with "Advance tokens limit" in Busy-day settings.</p>
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -945,6 +1020,7 @@ function CreateClinicForm({ ownerFetch, onCreated, onCancel }) {
   const [pinConfirm, setPinConfirm] = useState('');
   const [hour, setHour] = useState(16);
   const [sessions, setSessions] = useState([]);
+  const [advance, setAdvance] = useState({ enabled: false, opensAt: '18:00' });
   const [listing, setListing] = useState(EMPTY_LISTING);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -973,6 +1049,7 @@ function CreateClinicForm({ ownerFetch, onCreated, onCancel }) {
         body: JSON.stringify({
           name: name.trim(), slug, pin, dayResetHour: Number(hour),
           sessions: sessionsPayload(sessions), ...listing,
+          advanceBooking: sessions.length > 0 && advance.enabled, advanceOpensAt: advance.opensAt,
         }),
       });
       if (!res) return;
@@ -1086,6 +1163,7 @@ function CreateClinicForm({ ownerFetch, onCreated, onCancel }) {
             <FormSection step={2} label="Opening hours" done={sessions.length > 0} optional delay={80}>
               {sessions.length === 0 && <div style={{ marginBottom: '18px', maxWidth: '300px' }}><ResetHourField hour={hour} onChange={setHour} /></div>}
               <SessionsEditor sessions={sessions} onChange={setSessions} />
+              <AdvanceBookingField enabled={advance.enabled} opensAt={advance.opensAt} hasSessions={sessions.length > 0} onChange={setAdvance} />
             </FormSection>
 
             <FormSection step={3} label="Public listing" done={listingFilled} optional delay={160}>
@@ -1150,6 +1228,7 @@ function ClinicCard({ clinic, ownerFetch, onUpdated, onDeleted, index }) {
   const [isActive, setIsActive] = useState(clinic.is_active);
   const [sessions, setSessions] = useState(() => sessionsFromClinic(clinic));
   const [listing, setListing] = useState(() => listingFromClinic(clinic));
+  const [advance, setAdvance] = useState(() => advanceFromClinic(clinic));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState('');
@@ -1220,6 +1299,7 @@ function ClinicCard({ clinic, ownerFetch, onUpdated, onDeleted, index }) {
     setIsActive(clinic.is_active);
     setSessions(sessionsFromClinic(clinic));
     setListing(listingFromClinic(clinic));
+    setAdvance(advanceFromClinic(clinic));
     setError('');
     setEditing(true);
   };
@@ -1258,6 +1338,12 @@ function ClinicCard({ clinic, ownerFetch, onUpdated, onDeleted, index }) {
       if (listing[key].trim() !== (clinic[column] || '')) updates[key] = listing[key].trim();
     });
     if (listing.isListed !== clinic.is_listed) updates.isListed = listing.isListed;
+
+    // Next-day booking: only send what changed (it needs at least one session)
+    const savedAdvance = advanceFromClinic(clinic);
+    const wantAdvance = sessions.length > 0 && advance.enabled;
+    if (wantAdvance !== savedAdvance.enabled) updates.advanceBooking = wantAdvance;
+    if (advance.opensAt !== savedAdvance.opensAt) updates.advanceOpensAt = advance.opensAt;
 
     if (Object.keys(updates).length === 0) {
       setEditing(false);
@@ -1326,6 +1412,7 @@ function ClinicCard({ clinic, ownerFetch, onUpdated, onDeleted, index }) {
         {chip(statusText, statusTone.bg, statusTone.fg)}
         {clinic.is_active ? chip('Active', '#e8f8f5', '#00875f') : chip('Turned off', '#f0f0f0', '#888')}
         {clinic.is_listed ? chip('Listed in search', '#e8f2ff', '#2d6a9f') : chip('Not listed', '#f4f4f4', '#999')}
+        {clinic.advance_booking && hasSessions && chip(`📅 Next-day booking on · opens ${formatTime(clinic.advance_opens_at)}`, '#eef2ff', '#3f51b5')}
       </div>
 
       <div className="cqo-links">
@@ -1352,6 +1439,8 @@ function ClinicCard({ clinic, ownerFetch, onUpdated, onDeleted, index }) {
 
           <SessionsEditor sessions={sessions} onChange={setSessions} />
 
+          <AdvanceBookingField enabled={advance.enabled} opensAt={advance.opensAt} hasSessions={sessions.length > 0} onChange={setAdvance} />
+
           <ListingFields values={listing} onChange={setListing} />
 
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', color: '#444', marginBottom: '14px', cursor: 'pointer' }}>
@@ -1372,15 +1461,17 @@ function ClinicCard({ clinic, ownerFetch, onUpdated, onDeleted, index }) {
           <div style={{ marginTop: '22px', border: '1.5px solid #ffd5d5', background: '#fff8f8', borderRadius: '16px', padding: '16px' }}>
             <p style={{ margin: '0 0 6px', fontSize: '14px', fontWeight: 800, color: '#c0392b' }}>Danger zone</p>
 
-            {clinic.slug === 'demo' ? (
-              <p style={{ margin: 0, fontSize: '13px', color: '#8a5a5a', lineHeight: 1.5 }}>
-                The demo clinic is used by old links, so it can't be deleted. Untick "Clinic is active" above to turn it off instead.
-              </p>
-            ) : !confirmingDelete ? (
+            {!confirmingDelete ? (
               <>
                 <p style={{ margin: '0 0 12px', fontSize: '13px', color: '#8a5a5a', lineHeight: 1.5 }}>
                   Deleting removes this clinic, its sessions and all its tokens for good, and its links stop working straight away.
                   If it might come back, untick "Clinic is active" instead.
+                  {clinic.slug === 'demo' && (
+                    <>
+                      <br />
+                      <strong>Old links (/admin, /display and old token links) point to this clinic and will stop working.</strong>
+                    </>
+                  )}
                 </p>
                 <button
                   type="button"

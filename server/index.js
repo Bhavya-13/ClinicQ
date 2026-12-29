@@ -120,6 +120,28 @@ function readListingFields(body) {
   return { fields };
 }
 
+// Next-day booking settings from an owner request. Returns { fields } or { error }.
+const HHMM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+function readAdvanceFields(body) {
+  const fields = {};
+  if (body.advanceBooking !== undefined) fields.advance_booking = body.advanceBooking === true;
+  if (body.advanceOpensAt !== undefined) {
+    const value = String(body.advanceOpensAt ?? '').trim().slice(0, 5);
+    if (!HHMM_PATTERN.test(value)) return { error: 'Next-day booking opening time must be a valid time (HH:MM)' };
+    fields.advance_opens_at = value;
+  }
+  return { fields };
+}
+
+// The upcoming list without internal fields
+function publicUpcoming(up) {
+  return {
+    enabled: up.enabled,
+    opensText: up.opensText,
+    items: up.items.map(({ _onlineLimit, _advanceLimit, _counts, startMs, ...item }) => item),
+  };
+}
+
 // ── Owner routes (you) — must be registered before the old /api mount ──
 const ownerRouter = express.Router();
 
@@ -182,6 +204,9 @@ ownerRouter.post('/clinics', requireOwner, async (req, res) => {
     const listing = readListingFields(body);
     if (listing.error) return res.status(400).json({ error: listing.error });
 
+    const advance = readAdvanceFields(body);
+    if (advance.error) return res.status(400).json({ error: advance.error });
+
     let sessionRows = [];
     if (body.sessions !== undefined) {
       const result = schedule.normalizeSessions(body.sessions);
@@ -195,6 +220,7 @@ ownerRouter.post('/clinics', requireOwner, async (req, res) => {
       pinHash: auth.hashPin(pin),
       dayResetHour,
       listing: listing.fields,
+      extra: advance.fields,
     });
     if (sessionRows.length > 0) await db.setSessions(created.id, sessionRows);
 
@@ -238,6 +264,10 @@ ownerRouter.patch('/clinics/:id', requireOwner, async (req, res) => {
     if (listing.error) return res.status(400).json({ error: listing.error });
     Object.assign(updates, listing.fields);
 
+    const advance = readAdvanceFields(body);
+    if (advance.error) return res.status(400).json({ error: advance.error });
+    Object.assign(updates, advance.fields);
+
     let sessionRows = null;
     if (body.sessions !== undefined) {
       const result = schedule.normalizeSessions(body.sessions);
@@ -262,6 +292,8 @@ ownerRouter.patch('/clinics/:id', requireOwner, async (req, res) => {
       updates.name !== undefined ||
       updates.is_active !== undefined ||
       updates.day_reset_hour !== undefined ||
+      updates.advance_booking !== undefined ||
+      updates.advance_opens_at !== undefined ||
       sessionRows !== null;
     if (visibleChange) {
       io.to(roomFor(id)).emit('clinic-updated');
@@ -292,9 +324,6 @@ ownerRouter.delete('/clinics/:id', requireOwner, async (req, res) => {
     const existing = await db.getClinicForOwner(id);
     if (!existing) return res.status(404).json({ error: 'Clinic not found' });
 
-    if (existing.slug === DEFAULT_CLINIC_SLUG) {
-      return res.status(400).json({ error: "The demo clinic is used by old links and can't be deleted. Turn it off instead." });
-    }
     if (String(req.body?.confirmSlug || '').trim() !== existing.slug) {
       return res.status(400).json({ error: `Type "${existing.slug}" exactly to confirm.` });
     }
@@ -400,6 +429,16 @@ clinicRouter.get('/queue/summary', async (req, res) => {
   }
 });
 
+// Sessions that can be booked ahead right now (next-day booking), with their numbers
+clinicRouter.get('/queue/upcoming', async (req, res) => {
+  try {
+    res.json(publicUpcoming(await db.getUpcoming(req.clinic)));
+  } catch (err) {
+    console.error('❌ queue/upcoming error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 clinicRouter.post('/admin/login', (req, res) => {
   const key = `${req.ip}:${req.clinic.id}`;
   const minsLocked = clinicLoginLimiter.minutesLocked(key);
@@ -442,7 +481,9 @@ clinicRouter.post('/register', async (req, res) => {
     if (req.clinic.is_paused) {
       return res.status(403).json({ error: 'Registration is currently paused. Please check back shortly.' });
     }
-    if (!req.schedule.bookingOpen) {
+
+    const bookFor = req.body?.bookFor;
+    if (!bookFor && !req.schedule.bookingOpen) {
       return res.status(403).json({
         error: req.schedule.message || 'Booking is closed right now.',
         bookingClosed: true,
@@ -458,6 +499,35 @@ clinicRouter.post('/register', async (req, res) => {
     const n = parseInt(numPatients);
     if (!n || n < 1 || n > 10)
       return res.status(400).json({ error: 'Invalid number of patients' });
+
+    // 0. Booking for an upcoming session (next-day booking)
+    if (bookFor) {
+      const up = await db.getUpcoming(req.clinic);
+      const item = up.items.find(i => i.sessionId === Number(bookFor.sessionId) && i.date === String(bookFor.date));
+      if (!item) {
+        return res.status(403).json({
+          code: 'ADVANCE_CLOSED',
+          error: up.opensText || 'Booking ahead for that session is not open right now. Please pick another option.',
+        });
+      }
+
+      const target = await db.findQueue(req.clinic.id, item.date, item.sessionId);
+      if (target) {
+        const again = await db.findActivePatientByName(req.clinic, name, n, target.id);
+        if (again) return res.json({ success: true, patient: again, existing: true, rejoined: false });
+      }
+
+      try {
+        const patient = await db.registerAdvancePatient(req.clinic, item, [name], n);
+        io.to(roomFor(req.clinic.id)).emit('capacity-updated');
+        return res.json({ success: true, patient, existing: false, rejoined: false, bookedAhead: true });
+      } catch (err) {
+        if (err.code === 'DAILY_LIMIT') {
+          return res.status(403).json({ error: limitMessage(err.capacity, n), code: 'LIMIT_REACHED' });
+        }
+        throw err;
+      }
+    }
 
     // 1. Accidental double-tap: the same person just registered — give back the same token
     const existing = await db.findActivePatientByName(req.clinic, name, n);
@@ -533,13 +603,18 @@ clinicRouter.get('/patient/:accessToken', async (req, res) => {
 
     // Still waiting (or skipped) in a queue that is no longer the live one?
     // Then their session has ended and the token no longer counts.
+    // A token booked ahead for a session that hasn't opened yet is not "ended": it is upcoming.
     let queueEnded = false;
+    let upcoming = null;
     if (['waiting', 'called', 'skipped'].includes(patient.status)) {
       const queue = await db.getTodayQueue(req.clinic);
-      queueEnded = !queue || queue.id !== patient.queue_id;
+      if (!queue || queue.id !== patient.queue_id) {
+        upcoming = await db.getUpcomingInfoForQueue(req.clinic, patient.queue_id);
+        queueEnded = !upcoming;
+      }
     }
 
-    res.json({ ...patient, queueEnded });
+    res.json({ ...patient, queueEnded, upcoming });
   } catch (err) {
     console.error('❌ patient error:', err);
     res.status(500).json({ error: 'Server error' });
@@ -566,6 +641,7 @@ clinicRouter.post('/cancel/:accessToken', async (req, res) => {
     if (!result.success) return res.status(400).json(result);
 
     io.to(roomFor(req.clinic.id)).emit('patient-cancelled', result.patient);
+    io.to(roomFor(req.clinic.id)).emit('capacity-updated'); // spot freed (live or booked-ahead)
     await broadcast(req.clinic);
     res.json({ success: true });
   } catch (err) {
@@ -587,6 +663,9 @@ clinicRouter.post('/arrival/:accessToken', async (req, res) => {
 
     const queue = await db.getTodayQueue(req.clinic);
     if (!queue || queue.id !== patient.queue_id) {
+      if (await db.getUpcomingInfoForQueue(req.clinic, patient.queue_id)) {
+        return res.status(400).json({ error: 'You booked ahead. You can set this on the day, once booking opens.' });
+      }
       return res.status(400).json({ error: 'This queue has ended.' });
     }
 
@@ -875,7 +954,10 @@ setInterval(async () => {
     for (const clinic of clinics) {
       seen.add(clinic.id);
       const status = schedule.getStatus(clinic.sessions);
-      const key = `${status.key}|${status.bookingOpen ? 'open' : 'closed'}`;
+      const adv = clinic.advance_booking === true
+        ? schedule.advanceStatus(clinic.sessions, clinic.advance_opens_at).items.map(i => `${i.sessionId}:${i.dateKey}`).join(',')
+        : '';
+      const key = `${status.key}|${status.bookingOpen ? 'open' : 'closed'}|${adv}`;
       const previous = lastScheduleKey.get(clinic.id);
       lastScheduleKey.set(clinic.id, key);
 
